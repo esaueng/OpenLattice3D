@@ -812,10 +812,11 @@ export class MeshBVH implements MeshDistance {
   /**
    * Allocation-free nearest-triangle search. Returns the squared distance and
    * leaves the closest point and its barycentrics in bestScratch and the
-   * triangle in bestTri. Of equally near triangles the lowest index wins, here
+   * triangle in bestTri. Of the triangles that tie with the nearest (TIE) that
+   * is the one with the lowest index, in whatever order they are visited, here
    * and in the kernel: on an open mesh the choice can decide the sign. The
-   * float32 edges are too coarse to tell which are equally near, so triangles
-   * they cannot separate are compared from their exact corners.
+   * float32 edges are too coarse to tell which ones tie, so triangles they
+   * cannot separate are compared from their exact corners.
    */
   private nearest(px: number, py: number, pz: number): number {
     let bestDistSq = Infinity;
@@ -823,8 +824,9 @@ export class MeshBVH implements MeshDistance {
     // Squared distances between these two might be a tie with the best.
     let below = Infinity;
     let above = Infinity;
-    // The best triangle's distance from its exact corners, once needed.
+    // From exact corners, once needed: the best triangle's distance, and the least.
     let bestExact = -1;
+    let leastExact = -1;
     const best = this.bestScratch;
     let stackSize = 0;
     this.stack[stackSize++] = 0;
@@ -854,10 +856,11 @@ export class MeshBVH implements MeshDistance {
           if (nearer) {
             bestExact = -1;
           } else {
-            if (bestExact < 0) bestExact = this.exactDistanceSq(px, py, pz, bestTri);
+            if (bestExact < 0) bestExact = leastExact = this.exactDistanceSq(px, py, pz, bestTri);
             const exact = this.exactDistanceSq(px, py, pz, triIndex);
-            nearer = exact * TIE < bestExact || (exact <= bestExact * TIE && triIndex < bestTri);
-            if (exact < bestExact) bestExact = exact;
+            nearer = exact * TIE < leastExact || (exact <= leastExact * TIE && triIndex < bestTri);
+            if (nearer) bestExact = exact;
+            if (exact < leastExact) leastExact = exact;
           }
           if (nearer) {
             best.set(this.closestScratch);
@@ -866,8 +869,8 @@ export class MeshBVH implements MeshDistance {
           if (dSq < bestDistSq) {
             bestDistSq = dSq;
             const distance = Math.sqrt(dSq);
-            below = Math.max(0, distance - this.rounding) ** 2;
-            above = (distance + this.rounding) ** 2;
+            below = Math.max(0, distance - this.rounding) ** 2 / TIE;
+            above = (distance + this.rounding) ** 2 * TIE;
           }
         }
       } else {
@@ -885,9 +888,37 @@ export class MeshBVH implements MeshDistance {
       }
     }
 
+    // The least distance can move away from the triangle kept. No tied triangle
+    // has a lower index than that one, so if it still ties it is the answer.
+    if (bestExact >= 0 && bestExact > leastExact * TIE) {
+      bestTri = this.lowestWithin(px, py, pz, leastExact * TIE);
+      closestPointOnTriangleSq(px, py, pz, bestTri, this.triA, this.triAB, this.triAC, this.triBC, best);
+    }
     if (bestTri < 0) best.fill(0); // Non-finite query point.
     this.bestTri = bestTri;
     return bestDistSq;
+  }
+
+  /** The lowest index among the triangles whose exact squared distance is at most `limit`, which one must meet. */
+  private lowestWithin(px: number, py: number, pz: number, limit: number): number {
+    let lowest = this.triCount;
+    let stackSize = 0;
+    this.stack[stackSize++] = 0;
+    while (stackSize > 0) {
+      const node = this.stack[--stackSize];
+      if (aabbDistSq(px, py, pz, node, this.nodeMin, this.nodeMax) > limit * TIE) continue;
+      const first = this.leftFirst[node];
+      const leafCount = this.count[node];
+      if (leafCount === 0) {
+        this.stack[stackSize++] = first;
+        this.stack[stackSize++] = first + 1;
+      }
+      for (let i = first; i < first + leafCount; i++) {
+        const triIndex = this.triIndices[i];
+        if (triIndex < lowest && this.exactDistanceSq(px, py, pz, triIndex) <= limit) lowest = triIndex;
+      }
+    }
+    return lowest;
   }
 
   /** Squared distance to a triangle from its exact corners, as the kernel measures it. */

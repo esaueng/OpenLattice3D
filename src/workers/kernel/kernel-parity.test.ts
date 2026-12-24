@@ -2,6 +2,7 @@
 // topology census. Each is held to the TypeScript original here.
 import { describe, expect, it } from 'vitest';
 import { MeshBVH } from '../../geometry/bvh';
+import { createDeterministicRandom } from '../../geometry/deterministic-random';
 import { resolveEscapeHoleCenters, shouldApplyEscapeHoles } from '../../geometry/escape-holes';
 import { buildCombinedSDF, buildSampleShapeLattice } from '../../geometry/lattice';
 import { generateCubeMesh, generateSphereMesh } from '../../geometry/mesh-analysis';
@@ -213,6 +214,118 @@ describe('kernel field', () => {
     }
   });
 
+  /** Squared distance straight from the corners: to the plane above the face, else to the nearest edge. */
+  function distanceSquared(p: Vec3, positions: Float32Array, triangle: number): number {
+    const corner = (k: number) => Array.from(positions.subarray(triangle * 9 + k * 3, triangle * 9 + k * 3 + 3));
+    const [a, b, c] = [corner(0), corner(1), corner(2)];
+    const minus = (u: number[], v: number[]) => u.map((value, i) => value - v[i]);
+    const dot = (u: number[], v: number[]) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    const cross = (u: number[], v: number[]) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const normal = cross(minus(b, a), minus(c, a));
+    const edges = [[a, b], [b, c], [c, a]];
+    if (edges.every(([from, to]) => dot(cross(minus(to, from), minus(p, from)), normal) >= 0)) {
+      return dot(minus(p, a), normal) ** 2 / dot(normal, normal);
+    }
+    return Math.min(...edges.map(([from, to]) => {
+      const edge = minus(to, from);
+      const t = Math.min(1, Math.max(0, dot(minus(p, from), edge) / dot(edge, edge)));
+      const off = minus(p, from.map((value, i) => value + t * edge[i]));
+      return dot(off, off);
+    }));
+  }
+
+  /**
+   * Hold both searches to the rule: of the faces within a billionth of the
+   * least squared distance, the lowest index. Only that face points at the
+   * query, so a positive sign means it was chosen. A face's rank sets its size,
+   * and with it the order in which the trees reach it.
+   */
+  function countWrongFaces(heights: number[], ranks: number[], query: Vec3): { typescript: number; wasm: number } {
+    const soup = (up: number) => new Float32Array(heights.flatMap((z, i) => {
+      const size = 1 + ranks[i] / 64;
+      const [a, b, c] = [[0, 0, z], [size, 0, z], [0, size, z]];
+      return (i === up ? [a, b, c] : [a, c, b]).flat();
+    }));
+    const flat = soup(-1);
+    const distances = heights.map((_, i) => distanceSquared(query, flat, i));
+    const least = Math.min(...distances);
+    const winner = distances.findIndex((value) => value <= least * (1 + 1e-9));
+    const positions = soup(winner);
+    const tree = new MeshBVH(positions, new Float32Array(heights.length * 3), heights.length);
+    const packed = kernel.buildMesh(positions, heights.length);
+    const typescript = Number(tree.closestPoint(query).triIndex !== winner || !(tree.signedDistance(query) > 0));
+    const wasm = Number(!(kernel.meshDistance(packed, ...query, true) > 0));
+    kernel.release(packed);
+    return { typescript, wasm };
+  }
+
+  const permutations = (items: number[]): number[][] => (items.length < 2 ? [items]
+    : items.flatMap((item, i) => permutations([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [item, ...rest])));
+  const shuffled = (count: number, salt: number) => Array.from({ length: count }, (_, i) => i)
+    .sort((a, b) => Math.sin(a * 12.9898 + salt * 78.233) - Math.sin(b * 12.9898 + salt * 78.233));
+
+  it('measures ties from the nearest face, not from one that was nearest on the way', () => {
+    // Each face is a tie with the next, but the first is not one with the last.
+    const heights = [0, 3e-10, 6e-10];
+    const positions = new Float32Array(heights.flatMap((z, i) => (i === 0 ? [0, 0, z, 0, 1, z, 1, 0, z] : [0, 0, z, 1, 0, z, 0, 1, z])));
+    const tree = new MeshBVH(positions, new Float32Array(9), 3);
+    const packed = kernel.buildMesh(positions, 3);
+    expect(tree.signedDistance([0.2, 0.2, 1])).toBeCloseTo(1, 6);
+    expect(kernel.meshDistance(packed, 0.2, 0.2, 1, true)).toBeCloseTo(1, 6);
+    kernel.release(packed);
+  });
+
+  it.each([1, 100, 10_000])('takes the lowest index of the tied faces in every order, seen from %d mm', (away) => {
+    // A tie spans 5e-10 of the distance; these steps are 3e-10, 1.5e-10 and 0.
+    const wrong = { typescript: 0, wasm: 0 };
+    // Up to four faces share a leaf of the TypeScript tree and are visited by index.
+    for (const steps of [[0, 1, 2], [0, 1, 2, 3], [0, 1, 2, 3, 4], [0, 0.5, 1, 1.5, 2], [0, 0, 1, 2, 2], [0, 1, 2, 9, 10]]) {
+      const count = steps.length;
+      for (const order of permutations(steps)) {
+        for (const ranks of [steps.map(() => 0), steps.map((_, i) => i), steps.map((_, i) => count - i), shuffled(count, 1), shuffled(count, 2)]) {
+          const result = countWrongFaces(order.map((step) => step * 3e-10 * away), ranks, [0.2, 0.2, away]);
+          wrong.typescript += result.typescript;
+          wrong.wasm += result.wasm;
+        }
+      }
+    }
+    expect(wrong).toEqual({ typescript: 0, wasm: 0 });
+  });
+
+  it('takes the lowest index of the tied faces among many, over a face, an edge and a corner', () => {
+    const wrong = { typescript: 0, wasm: 0 };
+    for (let round = 0; round < 300; round++) {
+      // More faces than the kernel keeps candidates for, in a shuffled order.
+      const heights = shuffled(60, round).map((step) => step * (1 + (round % 5)) * 0.37e-10);
+      const query = ([[0.2, 0.2, 1], [0.4, -1e-5, 1], [-1e-5, -1e-5, 1]] as Vec3[])[round % 3];
+      const result = countWrongFaces(heights, shuffled(60, round + 1000), query);
+      wrong.typescript += result.typescript;
+      wrong.wasm += result.wasm;
+    }
+    expect(wrong).toEqual({ typescript: 0, wasm: 0 });
+  });
+
+  it.each([1, 100, 8000])('finds both faces of a tie on a 1 mm mesh seen from %d mm', (away) => {
+    // Single precision rounds the query itself by more than the mesh's own coordinates.
+    const wrong = { typescript: 0, wasm: 0 };
+    const random = createDeterministicRandom(away);
+    for (let round = 0; round < 500; round++) {
+      // A face and its mirror image in the plane x = y, from a point on that plane: one faces it, one does not.
+      const face = Array.from({ length: 9 }, (_, i) => random() / 2 + (i % 3 === 0 ? 0.5 : 0));
+      const mirrored = [0, 3, 6].flatMap((o) => [face[o + 1], face[o], face[o + 2]]);
+      const along = away * (random() - 0.5);
+      const query: Vec3 = [along, along, away * (random() + 1) / 2];
+      const positions = new Float32Array([...face, ...mirrored]);
+      const tree = new MeshBVH(positions, new Float32Array(6), 2);
+      const side = Math.sign(new MeshBVH(positions.slice(0, 9), new Float32Array(3), 1).signedDistance(query));
+      const packed = kernel.buildMesh(positions, 2);
+      if (Math.sign(tree.signedDistance(query)) !== side) wrong.typescript++;
+      if (Math.sign(kernel.meshDistance(packed, ...query, true)) !== side) wrong.wasm++;
+      kernel.release(packed);
+    }
+    expect(wrong).toEqual({ typescript: 0, wasm: 0 });
+  });
+
   it('measures the same distances to a mesh as MeshBVH', () => {
     const tree = new MeshBVH(sphere.positions, sphere.normals, sphere.triCount);
     const packed = kernel.buildMesh(sphere.positions, sphere.triCount);
@@ -373,6 +486,8 @@ describe('kernel census', () => {
   it('counts a detached open surface as a second body, not as a sliver', () => {
     const cube = generateCubeMesh(20).positions.map((value) => value + 10);
     const flat = [100, 0, 20, 110, 0, 20, 100, 10, 20];
+    // Two faces whose signed volume is that of a void, though they enclose nothing.
+    const inward = [100, 0, 0, 110, 0, 0, 100, 10, 0, 100, 10, 0, 110, 0, 0, 100, 0, 10];
     // No area at all: this one is a sliver.
     const collapsed = [100, 0, 0, 100, 0, 0, 110, 0, 0];
     for (const census of [measureCensus, (soup: Float32Array, count: number) => kernel.census(soup, count)]) {
@@ -381,6 +496,7 @@ describe('kernel census', () => {
         return checkTopology({ positions, normals: new Float32Array(positions.length / 3), triCount: positions.length / 9 }, census).disconnected;
       };
       expect(check(...flat)).toEqual({ passed: false, fragmentCount: 2, voidCount: 0, sliverCount: 0 });
+      expect(check(...inward)).toEqual({ passed: false, fragmentCount: 2, voidCount: 0, sliverCount: 0 });
       expect(check(...collapsed)).toEqual({ passed: true, fragmentCount: 1, voidCount: 0, sliverCount: 1 });
     }
   });

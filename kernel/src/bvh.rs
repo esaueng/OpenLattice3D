@@ -115,18 +115,33 @@ impl Mesh {
 
     /// Nearest triangle to `p`, searching within `within` mm (which must be at
     /// least the true distance; an unusable bound is retried without one).
+    ///
+    /// Of the triangles that tie with the nearest, it is the one with the lowest
+    /// index, in whatever order they are visited.
     pub fn nearest(&self, p: [f64; 3], within: f32) -> Hit {
-        let hit = self.search(p, within);
-        if hit.tri != NONE {
-            return hit;
+        let find = |within: f32, least: f64| match self.search(p, within, least) {
+            (hit, _) if hit.tri == NONE => self.search(p, f32::INFINITY, least),
+            found => found,
+        };
+        let (mut hit, least) = find(within, f64::INFINITY);
+        // The least distance can move away from the triangle kept. No tied
+        // triangle has a lower index than that one, so if it still ties it is
+        // the answer; if not, search again knowing the least distance.
+        if hit.d2 > least * TIE {
+            hit = find(least.sqrt() as f32 * 1.000_001, least).0;
         }
-        self.search(p, f32::INFINITY)
+        hit.d2 = least;
+        hit
     }
 
-    fn search(&self, p: [f64; 3], within: f32) -> Hit {
+    /// The nearest triangle and the least squared distance, given a bound on
+    /// the latter. Exact if the triangle ties with it; see `nearest`.
+    fn search(&self, p: [f64; 3], within: f32, mut least: f64) -> (Hit, f64) {
         let q = [splat(p[0] as f32), splat(p[1] as f32), splat(p[2] as f32)];
         let zero = splat(0.0);
-        let slack = self.noise;
+        // `noise` covers queries within the mesh's extents; farther out the
+        // query's own rounding is larger.
+        let slack = self.noise.max((p[0].abs() + p[1].abs() + p[2].abs()) as f32 * 2e-6);
         let far = |d2: f32| {
             let r = d2.sqrt() + slack;
             r * r
@@ -173,7 +188,7 @@ impl Mesh {
                         n = m;
                         if n == cand.len() {
                             for c in &cand {
-                                self.measure(p, c.1, &mut best);
+                                self.measure(p, c.1, &mut best, &mut least);
                             }
                             n = 0;
                         }
@@ -213,19 +228,19 @@ impl Mesh {
         }
         for c in &cand[..n] {
             if c.0 <= limit {
-                self.measure(p, c.1, &mut best);
+                self.measure(p, c.1, &mut best, &mut least);
             }
         }
-        best
+        (best, least)
     }
 
-    fn measure(&self, p: [f64; 3], tri: u32, best: &mut Hit) {
+    fn measure(&self, p: [f64; 3], tri: u32, best: &mut Hit, least: &mut f64) {
         let hit = closest_on_triangle(p, self.corner(tri as usize, 0), self.corner(tri as usize, 1), self.corner(tri as usize, 2), tri);
-        let nearest = hit.d2.min(best.d2);
-        if hit.d2 * TIE < best.d2 || (hit.d2 <= best.d2 * TIE && tri < best.tri) {
+        let nearest = hit.d2.min(*least);
+        if hit.d2 * TIE < *least || (hit.d2 <= *least * TIE && tri < best.tri) {
             *best = hit;
         }
-        best.d2 = nearest;
+        *least = nearest;
     }
 
     /// Distance to one triangle: an upper bound that makes a search short.
@@ -320,7 +335,6 @@ impl Mesh {
 const TIE: f64 = 1.0 + 1e-9;
 
 pub struct Hit {
-    /// The least squared distance; a tied triangle's own may be a hair more.
     pub d2: f64,
     tri: u32,
     q: [f64; 3],

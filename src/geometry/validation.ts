@@ -50,10 +50,9 @@ export function checkTopology(result: MarchingCubesResult, census: CensusFunctio
   let voidCount = 0;
   let sliverCount = 0;
   volumes.forEach((volume, component) => {
-    if (volume > threshold) fragmentCount++;
+    // An open surface encloses nothing, whatever volume it measures, but it is there.
+    if (open[component] || volume > threshold) fragmentCount++;
     else if (volume < -threshold) voidCount++;
-    // A flat open surface encloses nothing, but it is there.
-    else if (open[component]) fragmentCount++;
     else sliverCount++;
   });
   // An open mesh has no meaningful enclosed volume; fall back to surface counting.
