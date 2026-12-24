@@ -87,6 +87,21 @@ describe('KernelEngine', () => {
     count.mockRestore();
   });
 
+  it('frees an imported mesh let go of in the middle of a run when the run ends', async () => {
+    const { engine, resolve, workers } = pendingEngine();
+    resolve(kernelModule);
+    const prepared: Promise<boolean>[] = [];
+    const run = { ...request(cube(1, 24)), gridCells: [90, 90, 90] as [number, number, number] };
+    const result = await engine.generate(run, (completed, total) => {
+      expect(total).toBe(27);
+      if (completed === 1) prepared.push(engine.prepare(null));
+    });
+    expect(await Promise.all(prepared)).toEqual([true]);
+    expect(largestX(result!.positions)).toBeCloseTo(12, 2);
+    const held = (workers[0] as unknown as { runner: { mesh: { key: number } } }).runner.mesh.key;
+    expect(held).toBe(-1);
+  });
+
   it('starts no workers once disposed', async () => {
     const { engine, resolve, workers } = pendingEngine();
     const run = expect(engine.generate(request(null), ignore)).rejects.toThrow('Cancelled');

@@ -161,6 +161,7 @@ export class LatticeKernel {
       boundaryEdges,
       nonManifoldEdges,
       volumes: new Float64Array(this.wasm.memory.buffer, pointer + 24, components).slice(),
+      open: Array.from(new Float64Array(this.wasm.memory.buffer, pointer + 24 + components * 8, components), Boolean),
     };
   }
 }

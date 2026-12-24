@@ -120,7 +120,8 @@ pub unsafe extern "C" fn mesh_distance(mesh: *const u8, x: f64, y: f64, z: f64, 
 }
 
 /// Edge and component census of a triangle soup: boundary edges, non-manifold
-/// edges, component count, then each component's signed volume.
+/// edges, component count, then each component's signed volume, then 1 for each that is
+/// open and 0 for each that is closed.
 #[no_mangle]
 pub unsafe extern "C" fn mesh_census(positions: *const f32, triangles: usize) -> *const f64 {
     let c = topology::census(core::slice::from_raw_parts(positions, triangles * 9));
@@ -128,5 +129,6 @@ pub unsafe extern "C" fn mesh_census(positions: *const f32, triangles: usize) ->
     out.clear();
     out.extend([c.boundary as f64, c.non_manifold as f64, c.volumes.len() as f64]);
     out.extend(c.volumes);
+    out.extend(c.open.iter().map(|&o| f64::from(u8::from(o))));
     out.as_ptr()
 }

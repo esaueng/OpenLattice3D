@@ -87,6 +87,26 @@ describe('KernelPool', () => {
     expect(pool.usable).toBe(true);
   });
 
+  it.each(['finishes', 'is cancelled'])('frees a mesh let go of during a run once the run %s', async (how) => {
+    const { pool, workers } = setup(1);
+    const done = pool.run(run([62, 10, 10], { key: 1, bytes: new Uint8Array(4) }), ignore);
+    const released = () => workers[0].sent.filter((message) => message.type === 'release').length;
+    workers[0].reply(1, 0);
+    pool.releaseMeshesExcept(null);
+    // The tiles still to come need it.
+    expect(released()).toBe(0);
+    if (how === 'finishes') {
+      workers[0].reply(1, 1);
+      await done;
+    } else {
+      pool.cancel();
+      await expect(done).rejects.toThrow('Cancelled');
+    }
+    expect(released()).toBe(1);
+    pool.cancel();
+    expect(released()).toBe(1);
+  });
+
   it('hands a worker no further tiles after a cancel', async () => {
     const { pool, workers } = setup(1);
     const done = pool.run(run([310, 10, 10]), ignore);

@@ -8,6 +8,7 @@ import { generateCubeMesh, generateSphereMesh } from '../../geometry/mesh-analys
 import { measureCensus } from '../../geometry/mesh-topology';
 import { sampleShapeBounds } from '../../geometry/sample-shapes';
 import type { TriangleMesh } from '../../geometry/stl-parser';
+import { checkTopology } from '../../geometry/validation';
 import type { Vec3 } from '../../geometry/vec3';
 import { DEFAULT_PARAMS, type LatticeParams, type LatticeType, type SampleShape } from '../../types/project';
 import { analyzeTopology, signedVolume } from '../../geometry/__tests__/helpers';
@@ -82,10 +83,16 @@ function compareField(config: Float64Array, meshes: [number, number, number], fi
     const axis = off.indexOf(Math.max(...off));
     const ends = [0, 1].map((end) => grid.map((value, a) => (a === axis ? Math.floor(value) + end : Math.round(value))));
     const [a, b] = ends.map((end) => field(...(end.map((value, a) => min[a] + value * span[a]) as Vec3)));
-    // Values this near zero are deliberately moved off the grid point.
-    if (Math.min(Math.abs(a), Math.abs(b)) < 1e-3) continue;
-    measured++;
     const t = grid[axis] - Math.floor(grid[axis]);
+    // Values this near zero are deliberately moved off the grid point, where
+    // the TypeScript samples may put the crossing on the next edge. Along an
+    // edge that grazes the surface that is a long slide, so take the distance
+    // off the surface: the field's value.
+    if (Math.min(Math.abs(a), Math.abs(b)) < 1e-3) {
+      displaced = Math.max(displaced, Math.abs(a + (b - a) * t));
+      continue;
+    }
+    measured++;
     displaced = Math.max(displaced, Math.abs(a / (a - b) - t) * span[axis]);
     // Crossings are kept 1/4096 of an edge off its ends; there only `displaced` applies.
     if (Math.min(t, 1 - t) > 1 / 4000) worst = Math.max(worst, Math.abs(a + (b - a) * t) / (1 + Math.abs(b - a)));
@@ -187,6 +194,25 @@ describe('kernel field', () => {
     }
   });
 
+  it('settles a tie that rounding hides the same way, whatever the corner order', () => {
+    const corners = [[0.1, 0.1], [8.3, 3.7], [0.1, 5]];
+    const query: Vec3 = [1, -1, 0];
+    for (let upper = 0; upper < 3; upper++) {
+      for (let lower = 0; lower < 3; lower++) {
+        for (const first of [0.25, -0.25]) {
+          const sheet = (z: number, shift: number) => [0, 1, 2].flatMap((i) => [...corners[(i + shift) % 3], z]);
+          const positions = new Float32Array([...sheet(first, upper), ...sheet(-first, lower)]);
+          const tree = new MeshBVH(positions, new Float32Array(6), 2);
+          const packed = kernel.buildMesh(positions, 2);
+          const expected = -Math.sign(first);
+          expect([upper, lower, Math.sign(tree.signedDistance(query))]).toEqual([upper, lower, expected]);
+          expect([upper, lower, Math.sign(kernel.meshDistance(packed, ...query, true))]).toEqual([upper, lower, expected]);
+          kernel.release(packed);
+        }
+      }
+    }
+  });
+
   it('measures the same distances to a mesh as MeshBVH', () => {
     const tree = new MeshBVH(sphere.positions, sphere.normals, sphere.triCount);
     const packed = kernel.buildMesh(sphere.positions, sphere.triCount);
@@ -269,6 +295,21 @@ describe('kernel extraction', () => {
     expect(analyzeTopology(result)).toMatchObject({ boundaryEdges: 0, nonManifoldEdges: 0, degenerateTriangles: 0 });
   });
 
+  it.each([0.5, 2, 6, 20])('keeps a surface through the grid points in place with samples %d mm apart', async (step) => {
+    // The sphere passes exactly through a sample on each axis.
+    const sphereRadius = 11 * step;
+    const half = 12 * step;
+    const params: LatticeParams = { ...DEFAULT_PARAMS, shellThickness: 2 * step };
+    const result = (await engine(1).generate({
+      ...request(params, null, 24),
+      object: { kind: 'shape', shape: 'sphere', sphereRadius },
+      bounds: { min: [-half, -half, -half], max: [half, half, half] },
+    }, () => {}))!;
+    const outermost = result.positions.reduce((most, value) => Math.max(most, Math.abs(value)), 0);
+    expect(Math.abs(outermost - sphereRadius)).toBeLessThan(1e-3);
+    expect(analyzeTopology(result)).toMatchObject({ boundaryEdges: 0, nonManifoldEdges: 0, degenerateTriangles: 0 });
+  });
+
   it.each([
     ['too far out for single precision', 100_000, 16],
     ['with samples closer than single precision resolves', 8000, 0.05],
@@ -329,6 +370,21 @@ describe('kernel extraction', () => {
 });
 
 describe('kernel census', () => {
+  it('counts a detached open surface as a second body, not as a sliver', () => {
+    const cube = generateCubeMesh(20).positions.map((value) => value + 10);
+    const flat = [100, 0, 20, 110, 0, 20, 100, 10, 20];
+    // No area at all: this one is a sliver.
+    const collapsed = [100, 0, 0, 100, 0, 0, 110, 0, 0];
+    for (const census of [measureCensus, (soup: Float32Array, count: number) => kernel.census(soup, count)]) {
+      const check = (...extra: number[]) => {
+        const positions = new Float32Array([...cube, ...extra]);
+        return checkTopology({ positions, normals: new Float32Array(positions.length / 3), triCount: positions.length / 9 }, census).disconnected;
+      };
+      expect(check(...flat)).toEqual({ passed: false, fragmentCount: 2, voidCount: 0, sliverCount: 0 });
+      expect(check(...collapsed)).toEqual({ passed: true, fragmentCount: 1, voidCount: 0, sliverCount: 1 });
+    }
+  });
+
   it('measures the same volumes far from the origin as at it', () => {
     const cube = (size: number, at: Vec3) => Array.from(generateCubeMesh(size).positions, (value, i) => value + at[i % 3]);
     const positions = new Float32Array([...cube(100, [1001, 1002, 1003]), ...cube(1, [1076, 1077, 1078])]);
@@ -348,6 +404,7 @@ describe('kernel census', () => {
     const actual = kernel.census(positions, triCount);
     expect(actual.boundaryEdges).toBe(expected.boundaryEdges);
     expect(actual.nonManifoldEdges).toBe(expected.nonManifoldEdges);
+    expect(Array.from(actual.open).sort()).toEqual(Array.from(expected.open).sort());
     const sorted = (volumes: ArrayLike<number>) => Array.from(volumes).sort((a, b) => a - b);
     const volumes = sorted(expected.volumes);
     expect(actual.volumes).toHaveLength(volumes.length);

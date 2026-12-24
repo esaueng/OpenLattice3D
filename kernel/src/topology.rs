@@ -8,6 +8,8 @@ pub struct Census {
     pub non_manifold: u32,
     /// Signed volume of each edge-connected component, by first triangle.
     pub volumes: Vec<f64>,
+    /// Whether each component has a boundary edge.
+    pub open: Vec<bool>,
 }
 
 fn hash(k: [u32; 3]) -> usize {
@@ -99,6 +101,7 @@ pub fn census(pos: &[f32]) -> Census {
     }
     let mut parent: Vec<u32> = (0..tris as u32).collect();
     let (mut boundary, mut non_manifold) = (0, 0);
+    let mut edge_triangles = Vec::new();
     for v in 0..vertices {
         let group = &mut edges[start[v] as usize..start[v + 1] as usize];
         group.sort_unstable();
@@ -112,7 +115,10 @@ pub fn census(pos: &[f32]) -> Census {
                 j += 1;
             }
             match j - i {
-                1 => boundary += 1,
+                1 => {
+                    boundary += 1;
+                    edge_triangles.push(group[i].1);
+                }
                 2 => {}
                 _ => non_manifold += 1,
             }
@@ -136,5 +142,9 @@ pub fn census(pos: &[f32]) -> Census {
         volumes[slot[r] as usize] += p(0) * (p(4) * p(8) - p(5) * p(7)) - p(1) * (p(3) * p(8) - p(5) * p(6)) + p(2) * (p(3) * p(7) - p(4) * p(6));
     }
     volumes.iter_mut().for_each(|v| *v /= 6.0);
-    Census { boundary, non_manifold, volumes }
+    let mut open = vec![false; volumes.len()];
+    for t in edge_triangles {
+        open[slot[root(&mut parent, t) as usize] as usize] = true;
+    }
+    Census { boundary, non_manifold, volumes, open }
 }

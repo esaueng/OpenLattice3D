@@ -94,19 +94,19 @@ impl Tile {
         self.normals.clear();
         self.shading.clear();
         let step = [len(p.frame.u), len(p.frame.v), len(p.frame.w)];
-        let w = Work::new(s, p, step[0].min(step[1]).min(step[2]) as f32 * 1e-4);
+        let w = Work::new(s, p, snap_for(step));
         if !self.classify(&w) {
             return 0;
         }
         self.settle(&w);
         self.cross(&w);
-        self.polygonise(p);
+        self.polygonise(p, step);
         self.triangles.len() / 3
     }
 
     /// Only which samples are inside, one word per row; for filters that work on the sampled solid.
     pub fn signs(&mut self, s: &Scene, p: &Place) -> &[u32] {
-        let w = Work::new(s, p, len(p.frame.u).min(len(p.frame.v)).min(len(p.frame.w)) as f32 * 1e-4);
+        let w = Work::new(s, p, snap_for([len(p.frame.u), len(p.frame.v), len(p.frame.w)]));
         self.classify(&w);
         self.settle(&w);
         &self.inside
@@ -406,7 +406,7 @@ impl Tile {
         }
     }
 
-    fn polygonise(&mut self, p: &Place) {
+    fn polygonise(&mut self, p: &Place, step: [f64; 3]) {
         let [ni, nj, nl] = p.count;
         let f = &p.frame;
         let strides = [1usize, N, N * N];
@@ -417,15 +417,17 @@ impl Tile {
                 for a in 0..3 {
                     self.first[a][row] = (self.vertices.len() / 3) as u32;
                     let dir = [f.u, f.v, f.w][a];
-                    // Keep crossings off the grid points, so no two coincide.
-                    const LEAST: f32 = 1.0 / 4096.0;
+                    // Keep crossings off the grid points, so no two coincide,
+                    // but never by more than half the tolerance. (Not `clamp`:
+                    // its panic message would link in float formatting.)
+                    let least = (1.0 / 4096.0f64).min(5e-4 / step[a]) as f32;
                     let mut mask = self.edges[a][row];
                     while mask != 0 {
                         let i = mask.trailing_zeros() as usize;
                         mask &= mask - 1;
                         let at = row * N + i;
                         let (va, vb) = (self.value[at], self.value[at + strides[a]]);
-                        let t = (va / (va - vb)).clamp(LEAST, 1.0 - LEAST) as f64;
+                        let t = (va / (va - vb)).max(least).min(1.0 - least) as f64;
                         let o = f.at((p.origin[0] + i as i32) as f64, gj, gl);
                         let to = [(1, 0, 0), (0, 1, 0), (0, 0, 1)][a];
                         let end = f.at((p.origin[0] + i as i32 + to.0) as f64, gj + to.1 as f64, gl + to.2 as f64);
@@ -504,6 +506,11 @@ fn q_noise(p: &Place) -> f32 {
     let f = &p.frame;
     let size = |k: usize| f.o[k].abs() + (p.origin[0] as f64 + 32.0) * f.u[k].abs() + (p.origin[1] as f64 + 32.0) * f.v[k].abs() + (p.origin[2] as f64 + 32.0) * f.w[k].abs();
     ((size(0) + size(1) + size(2)) * 2e-6) as f32
+}
+
+/// Values nearer zero than this, in mm, are treated as just outside.
+fn snap_for(step: [f64; 3]) -> f32 {
+    (step[0].min(step[1]).min(step[2]) * 1e-4).min(1e-4) as f32
 }
 
 /// Round `x` to single precision without reaching either end of its edge. This

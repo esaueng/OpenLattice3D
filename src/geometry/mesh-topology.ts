@@ -156,6 +156,8 @@ export interface MeshCensus {
   nonManifoldEdges: number;
   /** Signed volume in mm³ of each edge-connected component: negative for an enclosed void. */
   volumes: ArrayLike<number>;
+  /** Whether each of those components has a boundary edge, so that its volume means little. */
+  open: readonly boolean[];
 }
 
 /**
@@ -179,8 +181,12 @@ function signedVolumeOf(positions: Float32Array, triangles: number[]): number {
 
 export function measureCensus(positions: Float32Array, triCount: number): MeshCensus {
   const topology = buildEdgeTopology(positions, triCount);
+  const components = findConnectedComponents(topology);
+  const atBoundary = new Uint8Array(triCount);
+  for (const triangles of topology.edgeTriangleLists) if (triangles.length === 1) atBoundary[triangles[0]] = 1;
   return {
     ...countEdgeDefects(topology),
-    volumes: findConnectedComponents(topology).map((triangles) => signedVolumeOf(positions, triangles)),
+    volumes: components.map((triangles) => signedVolumeOf(positions, triangles)),
+    open: components.map((triangles) => triangles.some((triangle) => atBoundary[triangle] === 1)),
   };
 }

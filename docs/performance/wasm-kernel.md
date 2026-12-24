@@ -117,7 +117,7 @@ kernel to keep crossings off the grid points within 0.001 mm.
 
 Every sample's sign agrees with the TypeScript field except within 0.0003 mm of
 the surface (12 lattices in 11 modes on the bracket), and vertices lie within
-0.001 mm of where the TypeScript samples cross zero. The parity gate in
+0.001 mm of the surface the TypeScript samples describe, whatever the grid step. The parity gate in
 `parity-gates.md` passes unchanged. The mesh is still not byte-identical, so a
 part generated again after this change can differ in these ways:
 
@@ -137,7 +137,7 @@ Some parts that failed the manifold check for these reasons now pass it.
 ## Building it
 
 `npm run build:kernel` needs `rustup` with the version in
-`kernel/rust-toolchain.toml`. The binary (152 kB, 60 kB compressed) is
+`kernel/rust-toolchain.toml`. The binary (154 kB, 60 kB compressed) is
 committed, because the Cloudflare Workers Builds image has no Rust toolchain.
 The compiler is pinned and source paths are remapped, so rebuilding gives the
 same bytes; CI rebuilds it and fails on any difference.

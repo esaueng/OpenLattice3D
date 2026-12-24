@@ -221,9 +221,11 @@ impl Mesh {
 
     fn measure(&self, p: [f64; 3], tri: u32, best: &mut Hit) {
         let hit = closest_on_triangle(p, self.corner(tri as usize, 0), self.corner(tri as usize, 1), self.corner(tri as usize, 2), tri);
-        if hit.d2 < best.d2 || (hit.d2 == best.d2 && tri < best.tri) {
+        let nearest = hit.d2.min(best.d2);
+        if hit.d2 * TIE < best.d2 || (hit.d2 <= best.d2 * TIE && tri < best.tri) {
             *best = hit;
         }
+        best.d2 = nearest;
     }
 
     /// Distance to one triangle: an upper bound that makes a search short.
@@ -312,7 +314,13 @@ impl Mesh {
     }
 }
 
+/// Squared distances within this factor are equal but for rounding, and the
+/// lowest triangle index decides; the same as `TIE` in `src/geometry/bvh.ts`.
+/// The slack of a search is far wider, so no tied triangle is pruned.
+const TIE: f64 = 1.0 + 1e-9;
+
 pub struct Hit {
+    /// The least squared distance; a tied triangle's own may be a hair more.
     pub d2: f64,
     tri: u32,
     q: [f64; 3],

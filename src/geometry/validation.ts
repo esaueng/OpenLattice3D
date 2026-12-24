@@ -33,7 +33,7 @@ export function checkTopology(result: MarchingCubesResult, census: CensusFunctio
       disconnected: { passed: false, fragmentCount: 0, voidCount: 0, sliverCount: 0 },
     };
   }
-  const { boundaryEdges, nonManifoldEdges, volumes: measured } = census(result.positions, result.triCount);
+  const { boundaryEdges, nonManifoldEdges, volumes: measured, open } = census(result.positions, result.triCount);
   const volumes = Array.from(measured);
   const manifoldPassed = boundaryEdges === 0 && nonManifoldEdges === 0;
   const manifold = {
@@ -49,11 +49,13 @@ export function checkTopology(result: MarchingCubesResult, census: CensusFunctio
   let fragmentCount = 0;
   let voidCount = 0;
   let sliverCount = 0;
-  for (const volume of volumes) {
+  volumes.forEach((volume, component) => {
     if (volume > threshold) fragmentCount++;
     else if (volume < -threshold) voidCount++;
+    // A flat open surface encloses nothing, but it is there.
+    else if (open[component]) fragmentCount++;
     else sliverCount++;
-  }
+  });
   // An open mesh has no meaningful enclosed volume; fall back to surface counting.
   if (!manifoldPassed && fragmentCount === 0) fragmentCount = volumes.length;
   return {

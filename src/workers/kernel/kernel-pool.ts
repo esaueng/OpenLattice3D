@@ -74,6 +74,8 @@ export class KernelPool {
   private readonly slots: Slot[] = [];
   private active: ActiveRun | null = null;
   private lastRunId = 0;
+  /** The mesh to keep, null for none, once the run in progress ends. */
+  private keepAfterRun: { key: number | null } | null = null;
   private broken = false;
 
   constructor(module: WebAssembly.Module, workerCount: number, createWorker: () => KernelWorkerLike) {
@@ -125,9 +127,13 @@ export class KernelPool {
     });
   }
 
-  /** Have idle workers free any imported mesh but this one. A run in progress keeps its own. */
+  /** Have the workers free any imported mesh but this one, after the run in progress if there is one. */
   releaseMeshesExcept(key: number | null): void {
-    if (this.active || this.broken) return;
+    if (this.broken) return;
+    if (this.active) {
+      this.keepAfterRun = { key };
+      return;
+    }
     try {
       for (const slot of this.slots) {
         if (slot.meshKey === null || slot.meshKey === key) continue;
@@ -144,9 +150,17 @@ export class KernelPool {
    * (milliseconds) and their results are ignored.
    */
   cancel(): void {
+    this.endRun()?.reject(new Error('Cancelled'));
+  }
+
+  /** Nothing more is sent for the run, so whatever was let go of during it can be freed. */
+  private endRun(): ActiveRun | null {
     const run = this.active;
+    const keep = this.keepAfterRun;
     this.active = null;
-    run?.reject(new Error('Cancelled'));
+    this.keepAfterRun = null;
+    if (keep) this.releaseMeshesExcept(keep.key);
+    return run;
   }
 
   dispose(): void {
@@ -166,6 +180,7 @@ export class KernelPool {
   private fail(error: Error): void {
     const run = this.active;
     this.active = null;
+    this.keepAfterRun = null;
     this.dispose();
     run?.reject(error);
   }
@@ -195,13 +210,13 @@ export class KernelPool {
       assertGenerationOutputBudget(run.triangles);
     } catch (error) {
       // Too large a result is the request's fault, not the pool's.
-      this.active = null;
+      this.endRun();
       run.reject(error as Error);
       return;
     }
     run.onProgress(run.completed, run.tiles.length);
     if (run.completed === run.tiles.length) {
-      this.active = null;
+      this.endRun();
       run.resolve(run.results);
       return;
     }
