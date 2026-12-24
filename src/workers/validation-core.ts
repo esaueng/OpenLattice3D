@@ -1,6 +1,6 @@
 // Validation pipeline run by validation-worker.ts, kept free of worker globals
 // so it can be unit-tested in Node.
-import { MeshBVH } from '../geometry/bvh';
+import { MeshBVH, type MeshDistance } from '../geometry/bvh';
 import type { MarchingCubesResult } from '../geometry/marching-cubes';
 import {
   buildCombinedSDF,
@@ -28,10 +28,13 @@ import {
   unmeasuredWarnings,
   validationWarning,
   warningFields,
+  type CensusFunction,
 } from '../geometry/validation';
 import type { LatticeParams, SampleShape, ValidationResult } from '../types/project';
 import type { Vec3 } from '../geometry/vec3';
 import type { FailureCause } from '../utils/failure-cause';
+import type { LatticeKernel } from './kernel/kernel';
+import { KernelMeshDistance } from './kernel/mesh-distance';
 import type { MeshPart } from './tile-types';
 
 type SdfFunction = (x: number, y: number, z: number) => number;
@@ -121,6 +124,7 @@ export function runProceduralValidation(
   objectSdf: ObjectSdf,
   sdf: SdfFunction,
   onProgress?: (fraction: number) => void,
+  kernel: LatticeKernel | null = null,
 ): ValidationResult {
   const result = generatedMesh(msg);
   // Every sample shape has an analytic envelope, so deviation is measured for
@@ -138,7 +142,7 @@ export function runProceduralValidation(
     sdf, result, msg.params.minFeatureSize, 200, onProgress,
     perforatedFaces(objectSdf, shape && sampleShapeBounds(shape, msg.sphereRadius, 0), msg.params),
   );
-  const { manifold, disconnected } = checkTopology(result);
+  const { manifold, disconnected } = checkTopology(result, censusWith(kernel));
   const warnings = [
     ...unmeasuredWarnings(outerDeviation, minThickness, true),
     ...topologyWarnings(disconnected, msg.params),
@@ -157,10 +161,19 @@ export function runProceduralValidation(
   };
 }
 
-/** Full validation for one generated result, as posted to the validation worker. */
+function censusWith(kernel: LatticeKernel | null): CensusFunction | undefined {
+  return kernel ? (positions, triCount) => kernel.census(positions, triCount) : undefined;
+}
+
+/**
+ * Full validation for one generated result, as posted to the validation worker.
+ * A kernel only makes the same measurements faster: without one, the
+ * TypeScript search tree and edge maps are used.
+ */
 export function validateGeneratedResult(
   msg: ValidationWorkerMessage,
   onProgress?: (fraction: number) => void,
+  kernel: LatticeKernel | null = null,
 ): ValidationResult {
   const result = generatedMesh(msg);
   const surfaceSamples = unpackSurfaceSamples(
@@ -178,7 +191,7 @@ export function validateGeneratedResult(
       : latticeSdf(msg.params);
     // Opening is applied to the sampled generation field. Replaying the old
     // pointwise erosion here would validate geometry that was not produced.
-    return runProceduralValidation(msg, objectSdf, baseSdf, onProgress);
+    return runProceduralValidation(msg, objectSdf, baseSdf, onProgress, kernel);
   }
 
   // An imported model's lattice field is built from its mesh, so without that
@@ -189,7 +202,9 @@ export function validateGeneratedResult(
   if (!msg.meshPositions || !msg.meshNormals || msg.meshTriCount === undefined) {
     throw new Error('Validation needs the original mesh or a sample shape');
   }
-  const bvh = new MeshBVH(msg.meshPositions, msg.meshNormals, msg.meshTriCount);
+  const bvh: MeshDistance = kernel
+    ? new KernelMeshDistance(kernel, msg.meshPositions, msg.meshTriCount)
+    : new MeshBVH(msg.meshPositions, msg.meshNormals, msg.meshTriCount);
   const objectSdf = (x: number, y: number, z: number) => bvh.signedDistance([x, y, z] as Vec3);
   const baseSdf = isSurfacePolygon && surfaceSamples.length > 0
     ? buildSurfaceHexLattice(objectSdf, msg.params, surfaceSamples)
@@ -207,6 +222,7 @@ export function validateGeneratedResult(
     bvh,
     null,
     meshSurfacePoints({ positions: msg.meshPositions, triCount: msg.meshTriCount }),
+    censusWith(kernel),
   );
   if (msg.thinFilterSkipped) appendValidationWarning(validation, validationWarning('thin-filter-skipped', msg.thinFilterSkipped));
   return validation;

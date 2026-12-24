@@ -6,6 +6,7 @@ import {
   type ValidationWorkerMessage,
   type ValidationWorkerResponse,
 } from './validation-core';
+import { compileKernel, LatticeKernel } from './kernel/kernel';
 
 export type { ValidationWorkerMessage, ValidationWorkerResponse } from './validation-core';
 
@@ -17,13 +18,25 @@ function reportValidationProgress(fraction: number) {
   postMessage({ type: 'progress', progress: fraction } as ValidationWorkerResponse);
 }
 
-self.onmessage = (event: MessageEvent<ValidationWorkerMessage>) => {
+function validateWithKernel(msg: ValidationWorkerMessage, module: WebAssembly.Module) {
+  try {
+    return validateGeneratedResult(msg, reportValidationProgress, new LatticeKernel(module));
+  } catch {
+    // Out of its memory, for example. The measurements do not depend on it.
+    return validateGeneratedResult(msg, reportValidationProgress);
+  }
+}
+
+self.onmessage = async (event: MessageEvent<ValidationWorkerMessage>) => {
   const msg = event.data;
   if (msg.type !== 'validate') return;
 
   try {
     postMessage({ type: 'progress', message: 'Validation running...' } as ValidationWorkerResponse);
-    const validation = validateGeneratedResult(msg, reportValidationProgress);
+    const module = await compileKernel();
+    const validation = module
+      ? validateWithKernel(msg, module)
+      : validateGeneratedResult(msg, reportValidationProgress);
     postMessage({ type: 'result', validation } as ValidationWorkerResponse);
   } catch (err: unknown) {
     const message = err instanceof Error && err.message.trim() ? err.message : 'Unknown validation error';

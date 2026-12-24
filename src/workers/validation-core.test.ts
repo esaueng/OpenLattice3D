@@ -3,7 +3,9 @@ import { marchingCubes, type MarchingCubesResult } from '../geometry/marching-cu
 import { SAMPLE_SHAPE_DIMENSIONS } from '../geometry/sample-shapes';
 import { generateCubeMesh } from '../geometry/mesh-analysis';
 import type { Vec3 } from '../geometry/vec3';
-import { DEFAULT_PARAMS, type SampleShape } from '../types/project';
+import { DEFAULT_PARAMS, type SampleShape, type ValidationResult } from '../types/project';
+import { kernelModule } from './kernel/__tests__/kernel-module';
+import { LatticeKernel } from './kernel/kernel';
 import {
   sampleShapeFields,
   unpackSurfaceSamples,
@@ -180,7 +182,32 @@ describe('procedural validation measures outer deviation for every sample shape'
   });
 });
 
-describe('validation of a mesh in pieces', () => {
+describe('validation with the geometry kernel', () => {
+  const kernel = new LatticeKernel(kernelModule);
+  const close = (actual: ValidationResult, expected: ValidationResult) => {
+    expect(actual.manifold).toEqual(expected.manifold);
+    expect(actual.disconnected).toEqual(expected.disconnected);
+    expect(actual.warnings).toEqual(expected.warnings);
+    expect(actual.passed).toBe(expected.passed);
+    expect(actual.minThickness.minMeasured).toBeCloseTo(expected.minThickness.minMeasured, 3);
+    expect(actual.minThickness.sampled).toBe(expected.minThickness.sampled);
+    expect(actual.outerDeviation.maxDeviation).toBeCloseTo(expected.outerDeviation.maxDeviation, 3);
+    expect(actual.outerDeviation.sampled).toBe(expected.outerDeviation.sampled);
+    expect(actual.outerDeviation.maxShortfall).toBeCloseTo(expected.outerDeviation.maxShortfall!, 3);
+  };
+
+  it('reaches the same verdict on a sample shape, a holed mesh and an imported mesh', () => {
+    const mesh = generated('torus');
+    const holed = { positions: mesh.positions.slice(90), normals: mesh.normals.slice(30), triCount: mesh.triCount - 10 };
+    const part = generateCubeMesh(SAMPLE_SHAPE_DIMENSIONS.cube.halfSize * 2);
+    const imported = message(null, generated('cube'), {
+      meshPositions: part.positions, meshNormals: part.normals, meshTriCount: part.triCount, keepInTris: [0], keepOutTris: [4],
+    });
+    for (const request of [message('torus', mesh), message('torus', holed), imported]) {
+      close(validateGeneratedResult(request, undefined, kernel), validateGeneratedResult(request));
+    }
+  });
+
   it('accepts the mesh in pieces', () => {
     const { positions, normals, triCount } = generated('sphere');
     const cut = Math.floor(triCount / 3);
