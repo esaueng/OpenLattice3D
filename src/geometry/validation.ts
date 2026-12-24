@@ -43,8 +43,9 @@ export function checkTopology(result: MarchingCubesResult, census: CensusFunctio
       : `Non-manifold edges: ${nonManifoldEdges}, boundary edges: ${boundaryEdges}`,
   };
 
-  const largest = volumes.reduce((max, volume) => Math.max(max, Math.abs(volume)), 0);
-  // Anything under a millionth of the largest surface's volume is a numerical sliver.
+  // An open surface has no volume to compare with: what it measures depends on where it is measured from.
+  const largest = volumes.reduce((max, volume, component) => (open[component] ? max : Math.max(max, Math.abs(volume))), 0);
+  // A closed surface under a millionth of the largest one's volume is a numerical sliver.
   const threshold = Math.max(1e-9, largest * 1e-6);
   let fragmentCount = 0;
   let voidCount = 0;

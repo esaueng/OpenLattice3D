@@ -501,6 +501,60 @@ describe('kernel census', () => {
     }
   });
 
+  it.each([
+    ['TypeScript', measureCensus],
+    ['kernel', (soup: Float32Array, count: number) => kernel.census(soup, count)],
+  ] as const)('classifies every mix of bodies, voids, slivers and open patches alike, wherever it is: %s', (_name, census) => {
+    const flipped = (soup: number[]) => soup.flatMap((_, i) => (i % 9 === 0 ? [0, 1, 2, 6, 7, 8, 3, 4, 5].map((k) => soup[i + k]) : []));
+    const cube = (size: number, x: number) => Array.from(generateCubeMesh(size).positions, (value, i) => value + (i % 3 === 0 ? x : 0));
+    // Triangles ABC and CBD: a signed volume of -size cubed / 6, enclosing nothing.
+    const patch = (size: number) => {
+      const [a, b, c, d] = [[100, 0, 0], [100 + size, 0, 0], [100, size, 0], [100, 0, size]];
+      return [a, b, c, c, b, d].flat();
+    };
+    const body = cube(20, 0);
+    const small = cube(1, 50);
+    const hollow = flipped(cube(10, 0));
+    // Under a millionth of the 1 mm cube.
+    const speck = cube(1 / 128, 60);
+    const patches: [string, number[]][] = [
+      ['none', []], ['flat', patch(10).slice(0, 9)],
+      ['tiny, negative', patch(1 / 8)], ['tiny, positive', flipped(patch(1 / 8))],
+      ['negative', patch(10)], ['positive', flipped(patch(10))],
+      ['huge, negative', patch(300)], ['huge, positive', flipped(patch(300))],
+    ];
+    const wrong: unknown[] = [];
+    for (let mix = 0; mix < 16; mix++) {
+      const [hasBody, hasSmall, hasVoid, hasSpeck] = [1, 2, 4, 8].map((bit) => (mix & bit) !== 0);
+      for (const [open, triangles] of patches) {
+        const parts = [hasBody && body, hasSmall && small, hasVoid && hollow, hasSpeck && speck, triangles].filter((part) => part !== false);
+        // A sliver is one next to a larger closed surface; an open one is no measure for it.
+        const sliver = hasSpeck && (hasBody || hasSmall || hasVoid);
+        const fragmentCount = Number(hasBody) + Number(hasSmall) + Number(hasSpeck && !sliver) + Number(triangles.length > 0);
+        const expected = { passed: fragmentCount === 1, fragmentCount, voidCount: Number(hasVoid), sliverCount: Number(sliver) };
+        for (const order of [parts, [...parts].reverse()]) {
+          for (const at of [[0, 0, 0], [2048, -4096, 1024]]) {
+            const positions = new Float32Array(order.flat().map((value, i) => value + at[i % 3]));
+            if (positions.length === 0) continue;
+            const triCount = positions.length / 9;
+            const { disconnected } = checkTopology({ positions, normals: new Float32Array(triCount * 3), triCount }, census);
+            if (JSON.stringify(disconnected) !== JSON.stringify(expected)) wrong.push({ hasBody, hasSmall, hasVoid, hasSpeck, open, at, disconnected, expected });
+          }
+        }
+      }
+    }
+    expect(wrong.length, JSON.stringify(wrong[0])).toBe(0);
+  });
+
+  it('does not measure a closed body against a large open patch', () => {
+    const cube = Array.from(generateCubeMesh(1).positions);
+    const positions = new Float32Array([...cube, 100, 0, 0, 400, 0, 0, 100, 300, 0, 100, 300, 0, 400, 0, 0, 100, 0, 300]);
+    const mesh = { positions, normals: new Float32Array(42), triCount: 14 };
+    for (const census of [measureCensus, (soup: Float32Array, count: number) => kernel.census(soup, count)]) {
+      expect(checkTopology(mesh, census).disconnected).toEqual({ passed: false, fragmentCount: 2, voidCount: 0, sliverCount: 0 });
+    }
+  });
+
   it('measures the same volumes far from the origin as at it', () => {
     const cube = (size: number, at: Vec3) => Array.from(generateCubeMesh(size).positions, (value, i) => value + at[i % 3]);
     const positions = new Float32Array([...cube(100, [1001, 1002, 1003]), ...cube(1, [1076, 1077, 1078])]);
