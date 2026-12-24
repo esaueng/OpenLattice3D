@@ -7,8 +7,8 @@ positive outside, and are extracted at iso-value zero.
 
 ## Generation flow
 
-1. `useModelImport` (the Model step and the empty-viewer start card) imports an
-   STL, restores a project, or selects a procedural part.
+1. `useModelImport` (the start screen, the menu and dropped files) imports a
+   part, restores a project, or selects a procedural part.
 2. `useStore` owns the source, sanitized lattice parameters, selection masks,
    viewer state, and undo/redo history.
 3. `useLatticeGeneration` leases `lattice-worker` from `GenerationEngine`, which
@@ -18,19 +18,31 @@ positive outside, and are extracted at iso-value zero.
 4. The worker builds a signed-distance evaluator, samples it, extracts triangles
    with marching cubes, and removes disconnected artifacts.
 5. `validation-worker` checks deviation, minimum thickness, manifoldness, and
-   connectivity before manufacturing statistics and exports are enabled.
+   connectivity. The verdict accompanies the export buttons but never blocks them.
+
+Live drafts and the comparison's tiles are runs of the same worker at a lower
+resolution, leased from the same `GenerationEngine`:
+
+- `useLiveDraft` watches the store and hands the wanted shape to `DraftRunner`,
+  which runs one draft at a time, always towards the newest settings, and a finer
+  one once they rest. `draft-plan` picks the resolution: fine enough that the
+  thinnest wall holds together, as fine as the last run's time allows, and never
+  finer than the full run would be. `shape-key` names a shape by the settings that
+  change it, so a draft or an older result is recognised when they come back.
+- `useCompareTiles` drafts the part in all twelve lattices, each with the settings
+  `switchLatticeType` would give it.
+- Drafts live in `useDraft`. They are never exported, validated or saved, and do
+  not run while a full run or the comparison needs the worker.
 
 Procedural parts use analytic object distances. Imported meshes use a triangle
 BVH for nearest-surface queries and inside/outside classification. Both paths
 combine the same lattice field, shell, surface-only band, and escape-hole
 subtraction rules.
 
-The procedural source shown in the viewport is a disposable display mesh, not
-the manufacturing representation. Curved samples use screen-space chordal and
-angular tolerances with bounded LOD tiers, and analytic edge samples share the
-surface's angular grid. Camera zoom or source changes regenerate this display
-cache without changing the analytic SDF used by generation or the exported
-lattice mesh.
+The solid part shown for a sample before its lattice is a disposable display mesh,
+not the manufacturing representation. Smooth normals (`display-normals.ts`, made
+in `finish-worker`) and the simplified outline used to frame the camera are for
+display only too; exports use the generated mesh as it is.
 
 ## Geometry composition
 
@@ -68,7 +80,7 @@ Three production paths are supported:
   transferred copy per worker otherwise. Mesh tiles are windows of the
   single-worker grid and are merged back in grid order, so their output is
   byte-identical to `cpu-single`.
-- `cpu-single` handles demo grids and perforated hex/triangle bands, thin-section
+- `cpu-single` handles perforated hex/triangle bands, thin-section
   filtering without the kernel, and serves as the universal fallback.
 
 An inactive WebGPU placeholder was removed. Its reinstatement gates and a full
@@ -80,8 +92,15 @@ disabled until parity, fallback, and speed evidence is committed.
 
 ## UI and persistence boundaries
 
-`Viewer3D` owns scene interaction, while `viewer/ViewerMeshViews` owns mesh and
-selection rendering and `viewer/DemoGridView` owns the twelve-lattice overview.
+`components/stage` holds what surrounds the part, `components/viewer` draws it, and
+`components/panel` holds the settings. `useStageMesh` decides which mesh the stage
+shows: the pinned run, else a full result or draft of the current shape, else the
+nearest older one. `viewer/cut-material.ts` cuts the part in the shader: the mesh is
+a closed surface, so a pixel that meets the back of a triangle lies on the cut face
+and is painted white, with no geometry computed for the cap. `CompareGrid` draws its
+twelve tiles with one shared renderer. Pure camera, slider, draft and material rules
+sit in plain modules beside their hooks and components, with unit tests.
+
 Generation scheduling is separated into `tiled-generation`,
 `generation-estimate`, and `progress-reporter`, and post-extraction cleanup
 lives in `geometry/mesh-repair` (`closeBoundaryLoops`), so the worker entry

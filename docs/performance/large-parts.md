@@ -42,8 +42,8 @@ unless marked as measured.
   BVH is built, surface samples are drawn, the field is sampled, or tiles are
   scheduled. `buildTileJobs`, `planMeshTiles` and `createMeshTileContext` repeat
   the tiled check. Example messages:
-  - `A 315³ generation grid exceeds the 314³ memory limit for tiled generation (up to about 5.0 M triangles estimated against the 5,000,000 triangle budget); lower the export resolution.`
-  - `A 288³ generation grid exceeds the 264³ memory limit for single-worker generation (thin-feature removal needs the whole field in memory); lower the export resolution.`
+  - `A 315³ generation grid exceeds the 314³ memory limit for tiled generation (up to about 5.0 M triangles estimated against the 5,000,000 triangle budget); choose coarser detail.`
+  - `A 288³ generation grid exceeds the 264³ memory limit for single-worker generation (thin-feature removal needs the whole field in memory); choose coarser detail.`
 - **No fallback above 264.** If a tiled run fails, the worker normally retries
   on cpu-single. Above 264 cells it now reports the tiled error instead,
   because cpu-single cannot hold that field.
@@ -58,7 +58,7 @@ unless marked as measured.
 ## Which paths need the whole field
 
 These were checked in `lattice-worker.ts`. `fullFieldRequirement(params)` is the
-single predicate used by the worker, preflight and the resolution select.
+single predicate used by the worker, preflight and the Detail slider.
 
 | Feature | Whole field? | Why |
 | --- | --- | --- |
