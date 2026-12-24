@@ -43,6 +43,14 @@ jobs:
         run: node scripts/check-workflow-pins.mjs
       - name: Verify agent docs
         run: node scripts/verify-agent-docs.mjs
+      # The browser runs a committed binary, because the Cloudflare build image
+      # has no Rust toolchain. Rebuild it and fail unless the bytes match.
+      - name: Install the pinned Rust toolchain
+        run: |
+          version=$(sed -n 's/^channel = "\(.*\)"$/\1/p' kernel/rust-toolchain.toml)
+          rustup toolchain install "$version" --profile minimal --target wasm32-unknown-unknown
+      - name: Check the shipped geometry kernel against its source
+        run: npm run build:kernel -- --check
 
   # Kept out of the `ci` gate: a newly published advisory for an existing
   # dependency should not fail every unrelated PR. Dependency changes are

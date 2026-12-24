@@ -2,7 +2,14 @@ import type { LatticeParams, SampleShape } from '../types/project';
 import type { Vec3 } from '../geometry/vec3';
 import type { FailureCause } from '../utils/failure-cause';
 import type { PackedMeshBVH } from '../geometry/bvh-serialization';
-export type TileBackend = 'cpu-single' | 'cpu-tiled';
+/** `wasm-tiled` is the WebAssembly kernel; the others are its TypeScript fallbacks. */
+export type TileBackend = 'cpu-single' | 'cpu-tiled' | 'wasm-tiled';
+
+/** Part of a generated mesh, as one worker extracted it. */
+export interface MeshPart {
+  positions: Float32Array;
+  normals: Float32Array;
+}
 
 export interface LatticeTileJob {
   type: 'tile';

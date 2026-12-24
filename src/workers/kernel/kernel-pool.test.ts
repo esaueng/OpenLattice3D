@@ -1,0 +1,142 @@
+import { describe, expect, it } from 'vitest';
+import type { Vec3 } from '../../geometry/vec3';
+import { KernelPool, planKernelTiles, type KernelWorkerLike } from './kernel-pool';
+import type { KernelRun, KernelTileRequest } from './tile-messages';
+import { kernelModule } from './__tests__/kernel-module';
+
+class FakeWorker implements KernelWorkerLike {
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  onmessageerror: ((event: unknown) => void) | null = null;
+  sent: KernelTileRequest[] = [];
+  terminated = false;
+  postMessage(message: KernelTileRequest) { this.sent.push(message); }
+  terminate() { this.terminated = true; }
+  tiles(runId: number) {
+    return this.sent.filter((m): m is Extract<KernelTileRequest, { type: 'tile' }> => m.type === 'tile' && m.runId === runId);
+  }
+  reply(runId: number, tileId: number, triCount = 1) {
+    this.onmessage?.({
+      data: {
+        type: 'tile', runId, tileId, triCount,
+        positions: new Float32Array(triCount * 9).fill(tileId),
+        normals: new Float32Array(triCount * 3),
+        vertexNormals: new Float32Array(triCount * 9),
+      },
+    });
+  }
+}
+
+function setup(workerCount: number) {
+  const workers: FakeWorker[] = [];
+  const pool = new KernelPool(kernelModule, workerCount, () => {
+    workers.push(new FakeWorker());
+    return workers.at(-1)!;
+  });
+  return { pool, workers };
+}
+
+const run = (gridCells: Vec3, mesh: KernelRun['mesh'] = null): KernelRun => ({
+  config: new Float64Array(32), frame: new Float64Array(12), gridCells, mesh, keepIn: null, keepOut: null, output: 'mesh',
+});
+const ignore = () => {};
+
+describe('planKernelTiles', () => {
+  it('covers every cell once, with partial tiles at the end', () => {
+    const tiles = planKernelTiles([70, 31, 1]);
+    expect(tiles.map((tile) => tile.origin)).toEqual([[0, 0, 0], [31, 0, 0], [62, 0, 0]]);
+    expect(tiles.at(-1)!.cells).toEqual([8, 31, 1]);
+  });
+});
+
+describe('KernelPool', () => {
+  it('orders results by tile whatever order they arrive in', async () => {
+    const { pool, workers } = setup(2);
+    const progress: number[] = [];
+    const done = pool.run(run([90, 31, 31]), (completed) => progress.push(completed));
+    workers[1].reply(1, 1);
+    workers[0].reply(1, 2);
+    workers[0].reply(1, 0);
+    expect((await done).map((tile) => tile.positions[0])).toEqual([0, 1, 2]);
+    expect(progress).toEqual([1, 2, 3]);
+  });
+
+  it('keeps its workers and sends an imported mesh once', async () => {
+    const { pool, workers } = setup(1);
+    const mesh = { key: 5, bytes: new Uint8Array(4) };
+    for (const [runId, next] of [[1, mesh], [2, mesh], [3, { key: 6, bytes: new Uint8Array(4) }]] as const) {
+      const done = pool.run(run([10, 10, 10], next), ignore);
+      workers[0].reply(runId, 0);
+      await done;
+    }
+    const starts = workers[0].sent.filter((message) => message.type === 'run');
+    expect(starts.map((message) => message.run.mesh?.bytes !== undefined)).toEqual([true, false, true]);
+    expect(workers).toHaveLength(1);
+  });
+
+  it('ignores tiles of a cancelled run and still serves the next one', async () => {
+    const { pool, workers } = setup(1);
+    const first = pool.run(run([62, 10, 10]), ignore);
+    pool.cancel();
+    await expect(first).rejects.toThrow('Cancelled');
+    const second = pool.run(run([10, 10, 10]), ignore);
+    workers[0].reply(1, 0, 7);
+    workers[0].reply(2, 0);
+    expect((await second)[0].triCount).toBe(1);
+    expect(pool.usable).toBe(true);
+  });
+
+  it('hands a worker no further tiles after a cancel', async () => {
+    const { pool, workers } = setup(1);
+    const done = pool.run(run([310, 10, 10]), ignore);
+    expect(workers[0].tiles(1)).toHaveLength(2);
+    pool.cancel();
+    workers[0].reply(1, 0);
+    expect(workers[0].tiles(1)).toHaveLength(2);
+    await expect(done).rejects.toThrow('Cancelled');
+  });
+
+  it.each([
+    ['a non-object', 'tile'],
+    ['an unknown tile', { type: 'tile', runId: 1, tileId: 9, triCount: 0, positions: new Float32Array(), normals: new Float32Array(), vertexNormals: new Float32Array() }],
+    ['short buffers', { type: 'tile', runId: 1, tileId: 0, triCount: 2, positions: new Float32Array(9), normals: new Float32Array(6), vertexNormals: new Float32Array(18) }],
+  ])('fails and stops every worker on %s', async (_name, data) => {
+    const { pool, workers } = setup(2);
+    const done = pool.run(run([10, 10, 10]), ignore);
+    workers[0].onmessage?.({ data });
+    await expect(done).rejects.toThrow('malformed response');
+    expect(pool.usable).toBe(false);
+    expect(workers.every((worker) => worker.terminated)).toBe(true);
+    await expect(pool.run(run([10, 10, 10]), ignore)).rejects.toThrow('not available');
+  });
+
+  it('is broken by a trapped or crashed worker', async () => {
+    const trapped = setup(1);
+    const first = trapped.pool.run(run([10, 10, 10]), ignore);
+    trapped.workers[0].onmessage?.({ data: { type: 'error', runId: 1, message: 'unreachable' } });
+    await expect(first).rejects.toThrow('unreachable');
+    expect(trapped.pool.usable).toBe(false);
+
+    const crashed = setup(1);
+    const second = crashed.pool.run(run([10, 10, 10]), ignore);
+    crashed.workers[0].onerror?.({});
+    await expect(second).rejects.toThrow('failed');
+    expect(crashed.pool.usable).toBe(false);
+  });
+
+  it('refuses a mesh over the triangle budget without losing its workers', async () => {
+    const { pool, workers } = setup(1);
+    const done = pool.run(run([10, 10, 10]), ignore);
+    const triCount = 40_000_000;
+    // Sized to match without allocating it.
+    const sized = (length: number) => Object.defineProperty(new Float32Array(0), 'length', { value: length });
+    workers[0].onmessage?.({
+      data: {
+        type: 'tile', runId: 1, tileId: 0, triCount,
+        positions: sized(triCount * 9), normals: sized(triCount * 3), vertexNormals: sized(triCount * 9),
+      },
+    });
+    await expect(done).rejects.toThrow();
+    expect(pool.usable).toBe(true);
+  });
+});

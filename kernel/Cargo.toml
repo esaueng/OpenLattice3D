@@ -1,0 +1,17 @@
+[package]
+name = "lattice-kernel"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "SIMD lattice field sampling and iso-surface extraction, run inside the browser's workers"
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
