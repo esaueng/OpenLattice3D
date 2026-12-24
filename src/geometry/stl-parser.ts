@@ -126,21 +126,22 @@ function parseASCIISTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh 
     return value;
   };
 
-  /** Whether the next token is `expected`, without consuming it. */
-  const nextIs = (expected: string): boolean => {
+  /** Whether `normal` and a number come next, without consuming them. */
+  const startsFacetNormal = (): boolean => {
     const savedOffset = offset;
     const savedLine = line;
-    const token = nextToken();
+    const keyword = nextToken();
+    const x = nextToken();
     offset = savedOffset;
     line = savedLine;
-    return token !== null && token.value.toLowerCase() === expected;
+    return keyword?.value.toLowerCase() === 'normal' && x !== null && Number.isFinite(Number(x.value));
   };
 
   const positionValues: number[] = [];
   const normalValues: number[] = [];
   let facetCount = 0;
   // Line of the last `solid`/`endsolid`: the rest of it is a free-form name,
-  // which may itself contain the word "facet".
+  // which may itself contain "facet" or "facet normal".
   let nameLine = 0;
   let token: { value: string; line: number } | null;
   while ((token = nextToken()) !== null) {
@@ -151,7 +152,7 @@ function parseASCIISTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh 
       continue;
     }
     if (keyword !== 'facet') continue;
-    if (token.line === nameLine && !nextIs('normal')) continue;
+    if (token.line === nameLine && !startsFacetNormal()) continue;
 
     // The position/normal arrays grow per facet, so enforce the triangle
     // budget during the scan instead of after unbounded growth.

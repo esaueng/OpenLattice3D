@@ -66,6 +66,8 @@ const MIN_HOLE_SCALE = 0.35;
 /** Sizes tried when a hole sits close to another face of the part. */
 const EDGE_FIT_STEPS = 6;
 const EDGE_PROBES = 8;
+/** Steps taken through a wall thinner than the probe depth; finds walls down to 1/64 of it. */
+const THIN_WALL_STEPS = 64;
 
 /** Smallest distance between two segments given as start, unit direction and shared length. */
 function segmentDistance(p: Vec3, u: Vec3, q: Vec3, v: Vec3, length: number): number {
@@ -104,8 +106,27 @@ function edgeLimitedScale(
     inward[0] * tangent[1] - inward[1] * tangent[0],
   ];
   // Probe slightly below the surface so convex curvature alone does not read
-  // as an edge, but not below the far side of a thin wall.
+  // as an edge.
   const depth = Math.min(geometry.bandDepth, geometry.wall) * 0.5;
+  const sdfBelow = (a: number, b: number, d: number) => objectSdf(
+    sample.pos[0] + inward[0] * d + tangent[0] * a + bitangent[0] * b,
+    sample.pos[1] + inward[1] * d + tangent[1] * a + bitangent[1] * b,
+    sample.pos[2] + inward[2] * d + tangent[2] * a + bitangent[2] * b,
+  );
+  // Under a thin wall that depth lies near or beyond the far side, so there the
+  // probe accepts material anywhere on the way down to it.
+  const thinWall = sdfBelow(0, 0, depth) > -0.5 * depth;
+  const meetsMaterial = (a: number, b: number): boolean => {
+    if (!thinWall) return sdfBelow(a, b, depth) < 0;
+    let d = 0;
+    for (let step = 0; step < THIN_WALL_STEPS && d < depth; step++) {
+      const value = sdfBelow(a, b, d);
+      if (value < 0) return true;
+      // The surface is at least `value` away, so nothing is stepped over.
+      d += Math.max(value, depth / THIN_WALL_STEPS);
+    }
+    return false;
+  };
   for (let step = 0; step < EDGE_FIT_STEPS; step++) {
     const scale = 1 - (1 - MIN_HOLE_SCALE) * (step / (EDGE_FIT_STEPS - 1));
     const reach = geometry.circumRadius * scale + geometry.wall;
@@ -114,11 +135,7 @@ function edgeLimitedScale(
       const angle = (2 * Math.PI * probe) / EDGE_PROBES;
       const a = Math.cos(angle) * reach;
       const b = Math.sin(angle) * reach;
-      fits = objectSdf(
-        sample.pos[0] + inward[0] * depth + tangent[0] * a + bitangent[0] * b,
-        sample.pos[1] + inward[1] * depth + tangent[1] * a + bitangent[1] * b,
-        sample.pos[2] + inward[2] * depth + tangent[2] * a + bitangent[2] * b,
-      ) < 0;
+      fits = meetsMaterial(a, b);
     }
     if (fits) return scale;
   }

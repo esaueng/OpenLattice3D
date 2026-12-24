@@ -156,11 +156,45 @@ describe('perforation layout', () => {
     const holes = layoutPerforations(shapeSamples(shape, params, 320), object, perforationGeometry(params));
     const sdf = buildSurfaceHexLattice(object, params, holes);
     const mesh = marchingCubes(sdf, sampleShapeBounds(shape, 25, params.cellSize * 0.5), 96);
-    const thickness = checkMinThickness(sdf, mesh, params.minFeatureSize, 600);
+    const thickness = checkMinThickness(sdf, mesh, params.minFeatureSize, 600, undefined, object);
     expect(thickness.absoluteMin).toBeGreaterThanOrEqual(params.minFeatureSize - 1e-3);
     expect(thickness.passed).toBe(true);
     const { manifold, disconnected } = checkTopology(mesh);
     expect(manifold.passed).toBe(true);
     expect(disconnected).toMatchObject({ passed: true, voidCount: 0 });
+  });
+});
+
+describe('perforating thin parts', () => {
+  const box = (hx: number, hy: number, hz: number) => (x: number, y: number, z: number) => {
+    const qx = Math.abs(x) - hx, qy = Math.abs(y) - hy, qz = Math.abs(z) - hz;
+    return Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qy, qz), 0);
+  };
+
+  it.each([0.1, 0.5, 1.5, 4])('keeps the holes of a %s mm plate and the wall around its rim', (thickness) => {
+    const geometry = perforationGeometry({ latticeType: 'hexagon', cellSize: 5, strutDiameter: 2, surfaceDepth: 2.5 });
+    const samples: SurfaceHexSample[] = [];
+    for (let x = -14; x <= 14; x += 7) {
+      for (let y = -14; y <= 14; y += 7) samples.push({ pos: [x, y, thickness / 2], normal: [0, 0, 1] });
+    }
+    const holes = layoutPerforations(samples, box(15, 15, thickness / 2), geometry);
+    // The nine inner samples are clear of the rim; the outer ring is 1 mm from it.
+    expect(holes).toHaveLength(9);
+    for (const hole of holes) {
+      expect(hole.holeScale).toBe(1);
+      expect(Math.max(Math.abs(hole.pos[0]), Math.abs(hole.pos[1]))).toBeLessThan(8);
+    }
+  });
+
+  it.each([0.5, 1.5])('keeps the holes of a curved %s mm wall', (thickness) => {
+    const geometry = perforationGeometry({ latticeType: 'hexagon', cellSize: 5, strutDiameter: 2, surfaceDepth: 2.5 });
+    const shell = (x: number, y: number, z: number) => {
+      const r = Math.hypot(x, y, z);
+      return Math.max(r - 15, 15 - thickness - r);
+    };
+    const samples: SurfaceHexSample[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [-1, 0, 0], [0, -1, 0], [0, 0, -1]]
+      .map(([x, y, z]) => ({ pos: [x * 15, y * 15, z * 15], normal: [x, y, z] }));
+    const holes = layoutPerforations(samples, shell, geometry);
+    expect(holes.map((hole) => hole.holeScale)).toEqual([1, 1, 1, 1, 1, 1]);
   });
 });

@@ -5,7 +5,8 @@ import { marchingCubes } from './marching-cubes';
 import { generateCubeMesh } from './mesh-analysis';
 import { sampleShapeBounds, sampleShapeObjectSdf } from './sample-shapes';
 import { withShortfall } from './shape-deviation';
-import { measureSurfaceShortfall, meshSurfacePoints, sampleShapeSurfacePoints } from './surface-shortfall';
+import { SHORTFALL_SAMPLE_COUNT, measureSurfaceShortfall, meshSurfacePoints, sampleShapeSurfacePoints } from './surface-shortfall';
+import type { Vec3 } from './vec3';
 import { DEFAULT_PARAMS, type LatticeParams, type SampleShape } from '../types/project';
 
 const SHAPES: SampleShape[] = ['sphere', 'cube', 'cylinder', 'torus', 'capsule'];
@@ -44,7 +45,7 @@ describe('surface shortfall', () => {
     expect(maxShortfall).toBeLessThan(1e-3);
     expect(maxEdgeShortfall).toBeGreaterThan(0.02);
     expect(maxEdgeShortfall).toBeLessThan((34 / 96) * 1.2);
-    expect(inset('sphere', 0).maxEdgeShortfall).toBe(0);
+    expect(inset('sphere', 0).maxEdgeShortfall).toBeUndefined();
   });
 
   it('does not call an outward offset a shortfall', () => {
@@ -85,11 +86,74 @@ describe('surface shortfall', () => {
     expect(measured.maxEdgeShortfall).toBeGreaterThan(0.05);
   });
 
+  /** A 30 mm cube with each face split into its own n x n grid of quads. */
+  function cubeMesh(divisions: (axis: number, side: number) => number) {
+    const positions: number[] = [];
+    for (let axis = 0; axis < 3; axis++) {
+      for (const side of [-1, 1]) {
+        const n = divisions(axis, side);
+        const at = (i: number, j: number) => {
+          const p = [0, 0, 0];
+          p[axis] = 15 * side; p[(axis + 1) % 3] = -15 + (30 * i) / n; p[(axis + 2) % 3] = side * (-15 + (30 * j) / n);
+          return p;
+        };
+        for (let i = 0; i < n; i++) {
+          for (let j = 0; j < n; j++) {
+            positions.push(...at(i, j), ...at(i + 1, j), ...at(i + 1, j + 1), ...at(i, j), ...at(i + 1, j + 1), ...at(i, j + 1));
+          }
+        }
+      }
+    }
+    return { positions: new Float32Array(positions), triCount: positions.length / 9 };
+  }
+
+  it.each([99, 100, 101])('samples every face by its area next to one split %i times', (dense) => {
+    const object = sampleShapeObjectSdf('cube', 25);
+    // The face at x = +15 is 0.6 mm short; the one at x = -15 has about 20,000 triangles.
+    const recessed = marchingCubes((x, y, z) => Math.max(object(x, y, z), x - 14.4), sampleShapeBounds('cube', 25, 2), 96);
+    const points = meshSurfacePoints(cubeMesh((axis, side) => (axis === 0 && side === -1 ? dense : 1)));
+    expect(points.length / 3).toBeGreaterThan(4000);
+    expect(points.length / 3).toBeLessThanOrEqual(SHORTFALL_SAMPLE_COUNT);
+    expect(measureSurfaceShortfall(recessed, points, object, object, solidParams).maxShortfall).toBeGreaterThan(0.58);
+  });
+
+  it.each([1, 7, 60])('tells edges from faces when the reference is split %i times', (divisions) => {
+    const object = sampleShapeObjectSdf('cube', 25);
+    // 0.69 mm voxels placed so that every edge is cut back 0.56 mm along its faces.
+    const mesh = marchingCubes(object, { min: [-16.5, -16.5, -16.5], max: [16.5, 16.5, 16.5] }, 48);
+    const measured = measureSurfaceShortfall(mesh, meshSurfacePoints(cubeMesh(() => divisions)), object, object, DEFAULT_PARAMS);
+    expect(measured.maxShortfall).toBeLessThan(0.01);
+    expect(measured.maxEdgeShortfall).toBeGreaterThan(0.35);
+  });
+
+  it('fails for small detail that is missing, not just rounded', () => {
+    const cube = sampleShapeObjectSdf('cube', 25);
+    // A pin 2 mm wide and 5 mm tall on top of the cube; no point on it is two voxels from an edge.
+    const pin = (x: number, y: number, z: number) => {
+      const radial = Math.hypot(x, y) - 1, axial = Math.abs(z - 15) - 5;
+      return Math.hypot(Math.max(radial, 0), Math.max(axial, 0)) + Math.min(Math.max(radial, axial), 0);
+    };
+    const object = (x: number, y: number, z: number) => Math.min(cube(x, y, z), pin(x, y, z));
+    const bounds = { min: [-16.5, -16.5, -16.5] as Vec3, max: [16.5, 16.5, 21.5] as Vec3 };
+    const top = new Float64Array([0, 0, 20, 0.4, 0, 20, 0, 0.4, 20]);
+    const measure = (field: typeof object) => measureSurfaceShortfall(marchingCubes(field, bounds, 48), top, object, object, DEFAULT_PARAMS);
+    expect(measure(cube).maxShortfall).toBeGreaterThan(4.9);
+    expect(measure(object).maxShortfall ?? 0).toBeLessThan(0.2);
+  });
+
+  it('does not count the rounded rim of an opening on a coarse grid', () => {
+    const object = sampleShapeObjectSdf('cube', 25);
+    const design = (x: number, y: number, z: number) => Math.max(object(x, y, z), 4 - Math.hypot(x, y));
+    const mesh = marchingCubes(design, { min: [-16.5, -16.5, -16.5], max: [16.5, 16.5, 16.5] }, 48);
+    const measured = measureSurfaceShortfall(mesh, meshSurfacePoints(cubeMesh(() => 60)), object, design, DEFAULT_PARAMS);
+    expect(measured.maxShortfall).toBeLessThan(0.05);
+  });
+
   it('reports nothing measured instead of 0 mm when there is nothing to compare', () => {
     const object = sampleShapeObjectSdf('cube', 25);
     const empty = { positions: new Float32Array(0), normals: new Float32Array(0), triCount: 0 };
     const points = sampleShapeSurfacePoints('cube', 25);
-    const unmeasured = { maxShortfall: 0, maxEdgeShortfall: 0, sampled: 0 };
+    const unmeasured = { sampled: 0 };
     expect(measureSurfaceShortfall(empty, points, object, object, solidParams)).toEqual(unmeasured);
     const mesh = marchingCubes(object, sampleShapeBounds('cube', 25, 2), 24);
     expect(measureSurfaceShortfall(mesh, points, object, () => 1, solidParams)).toEqual(unmeasured);
@@ -102,6 +166,7 @@ describe('surface shortfall', () => {
     expect(withShortfall(outward, { maxShortfall: 0.1, maxEdgeShortfall: 0.5, sampled: 10 }, 0.2))
       .toEqual({ ...outward, maxShortfall: 0.1, maxEdgeShortfall: 0.5 });
     expect(withShortfall(outward, { maxShortfall: 0.3, maxEdgeShortfall: 0, sampled: 10 }, 0.2).passed).toBe(false);
-    expect(withShortfall(outward, { maxShortfall: 0, maxEdgeShortfall: 0, sampled: 0 }, 0.2)).toBe(outward);
+    expect(withShortfall(outward, { maxEdgeShortfall: 0.5, sampled: 10 }, 0.2)).toEqual({ ...outward, maxEdgeShortfall: 0.5 });
+    expect(withShortfall(outward, { sampled: 0 }, 0.2)).toBe(outward);
   });
 });

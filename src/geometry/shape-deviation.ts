@@ -30,7 +30,7 @@ export function withShortfall(
     ...outward,
     maxShortfall: shortfall.maxShortfall,
     maxEdgeShortfall: shortfall.maxEdgeShortfall,
-    passed: outward.passed && shortfall.maxShortfall <= tolerance,
+    passed: outward.passed && (shortfall.maxShortfall ?? 0) <= tolerance,
   };
 }
 

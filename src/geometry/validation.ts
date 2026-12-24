@@ -5,8 +5,8 @@ import type { LatticeParams, ValidationResult, ValidationWarning, ValidationWarn
 import type { MarchingCubesResult } from './marching-cubes';
 import { buildEdgeTopology, countEdgeDefects, findConnectedComponents } from './mesh-topology';
 import { shouldApplyEscapeHoles } from './escape-holes';
-import { effectiveVariant } from './perforation';
-import { sphereSdf } from './sample-shapes';
+import { effectiveVariant, isPerforatedBand } from './perforation';
+import { sphereSdf, type ObjectSdf } from './sample-shapes';
 import {
   checkAnalyticOuterDeviation,
   OUTER_DEVIATION_SAMPLE_COUNT,
@@ -225,11 +225,18 @@ export const MAX_THIN_POINTS = 400;
 // unbounded. Exhausting this budget is unmeasured, never an invented thickness.
 const MAX_THICKNESS_MARCH_STEPS = 4096;
 // Smallest cosine between a ray and the surface normal where it leaves the
-// material. The two faces of a wall, strut or sharp wedge face roughly away
-// from each other; a ray leaving at more than 60 degrees from the normal has
-// clipped a blunt edge (such as a hole rim on a curved face), and the short
-// chord there is not a wall thickness.
-const MIN_EXIT_ALIGNMENT = 0.5;
+// material. A ray that leaves within about 12 degrees of parallel to the far
+// surface has clipped a near-square corner, and the short chord there is not a
+// wall thickness. Anything sharper, down to the tip of a wide cone, really is
+// thin and still counts.
+const MIN_EXIT_ALIGNMENT = 0.2;
+// The holes of a perforated band lean against a curved face, which sharpens one
+// side of every rim to as little as 60 degrees. Those rims belong to the
+// pattern, so a chord between a hole's wall and a band face gets more room.
+const MIN_RIM_EXIT_ALIGNMENT = 0.5;
+// Cosine between the normals of the field and of the object above which a
+// surface point lies on a band face rather than on the wall of a hole.
+const BAND_FACE_ALIGNMENT = 0.95;
 
 export function checkMinThickness(
   sdf: (x: number, y: number, z: number) => number,
@@ -237,6 +244,8 @@ export function checkMinThickness(
   minRequired: number,
   sampleCount: number = 1500,
   onProgress?: (fraction: number) => void,
+  /** The object a perforated band was cut from; null for every other design. */
+  bandObject: ObjectSdf | null = null,
 ): { passed: boolean; minMeasured: number; absoluteMin: number; sampled: number; thinPoints: number[] } {
   const { positions, triCount } = result;
   const unavailable = { passed: false, minMeasured: 0, absoluteMin: 0, sampled: 0, thinPoints: [] };
@@ -259,6 +268,11 @@ export function checkMinThickness(
   const maxDepth = Math.max(minRequired * 4, diagonal + marchStep * 4);
   if (!Number.isFinite(maxDepth)) return unavailable;
   const gradientStep = Math.max(1e-4, minRequired * 0.01);
+  const onBandFace = (object: ObjectSdf, x: number, y: number, z: number, normal: Vec3): boolean => {
+    const face = sdfNormal(object, x, y, z, gradientStep);
+    return face !== null
+      && Math.abs(face[0] * normal[0] + face[1] * normal[1] + face[2] * normal[2]) > BAND_FACE_ALIGNMENT;
+  };
   const thicknesses: number[] = [];
   // Where the thin rays start, so the viewer can point at them.
   const thinPoints: number[] = [];
@@ -316,15 +330,14 @@ export function checkMinThickness(
     if (thickness > 0) {
       // Only a chord that would fail needs the extra field samples.
       if (thickness < minRequired - 1e-3) {
-        const exit = sdfNormal(
-          sdf,
-          origin[0] + inward[0] * far,
-          origin[1] + inward[1] * far,
-          origin[2] + inward[2] * far,
-          gradientStep,
-        );
-        const alignment = exit ? exit[0] * inward[0] + exit[1] * inward[1] + exit[2] * inward[2] : 1;
-        if (alignment < MIN_EXIT_ALIGNMENT) continue;
+        const ex = origin[0] + inward[0] * far, ey = origin[1] + inward[1] * far, ez = origin[2] + inward[2] * far;
+        const exit = sdfNormal(sdf, ex, ey, ez, gradientStep);
+        if (exit) {
+          const alignment = exit[0] * inward[0] + exit[1] * inward[1] + exit[2] * inward[2];
+          if (alignment < MIN_EXIT_ALIGNMENT) continue;
+          if (bandObject && alignment < MIN_RIM_EXIT_ALIGNMENT
+            && onBandFace(bandObject, px, py, pz, outward) !== onBandFace(bandObject, ex, ey, ez, exit)) continue;
+        }
       }
       thicknesses.push(thickness);
       if (thickness < minRequired - 1e-3 && thinPoints.length < MAX_THIN_POINTS * 3) thinPoints.push(px, py, pz);
@@ -394,12 +407,14 @@ export function runValidation(
   // Outer deviation. Without a reference there is nothing to measure against:
   // report it as unmeasured (sampled 0, failing), never as a 0 mm pass.
   let outerDeviation: OuterDeviationMeasurement;
+  const objectSdf: ObjectSdf | null = sphereRadius !== null
+    ? sphereSdf(sphereRadius)
+    : originalBvh && ((x, y, z) => originalBvh.signedDistance([x, y, z]));
   if (sphereRadius !== null) {
     outerDeviation = checkSphereDeviation(result, sphereRadius, params.toleranceMm);
   } else if (originalBvh) {
     outerDeviation = checkOuterDeviation(result, originalBvh, params.toleranceMm);
-    if (referencePoints) {
-      const objectSdf = (x: number, y: number, z: number) => originalBvh.signedDistance([x, y, z]);
+    if (referencePoints && objectSdf) {
       outerDeviation = withShortfall(
         outerDeviation,
         measureSurfaceShortfall(result, referencePoints, objectSdf, sdf, params),
@@ -411,7 +426,9 @@ export function runValidation(
   }
 
   // Min thickness
-  const minThickness = checkMinThickness(sdf, result, params.minFeatureSize);
+  const minThickness = checkMinThickness(
+    sdf, result, params.minFeatureSize, undefined, undefined, isPerforatedBand(params) ? objectSdf : null,
+  );
 
   const { manifold, disconnected } = checkTopology(result);
   const warnings = [

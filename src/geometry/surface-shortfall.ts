@@ -12,26 +12,35 @@ import {
 } from './mesh-analysis';
 import { effectiveVariant } from './perforation';
 import { SAMPLE_SHAPE_DIMENSIONS, sampleShapeObjectSdf, sampleSphereRadius, type ObjectSdf } from './sample-shapes';
-import type { Vec3 } from './vec3';
+import { cross, normalize, type Vec3 } from './vec3';
 import type { LatticeParams, SampleShape } from '../types/project';
 
 export interface SurfaceShortfall {
-  /** Largest sampled distance (mm) from the object's faces to the generated surface. */
-  maxShortfall: number;
-  /** The same at the object's sharp edges and corners, which voxel sampling rounds off. */
-  maxEdgeShortfall: number;
+  /** Largest sampled distance (mm) from the object's faces to the generated surface; absent when no face was measured. */
+  maxShortfall?: number;
+  /**
+   * The same at sharp edges and corners, which voxel sampling rounds off, and at
+   * detail too small for the voxel size; absent when the object has neither.
+   */
+  maxEdgeShortfall?: number;
   /** Object surface points that should carry material; 0 means nothing was measured. */
   sampled: number;
 }
 
 /** Budget of object surface points; corners and edges are always among them on coarse meshes. */
 export const SHORTFALL_SAMPLE_COUNT = 8000;
+/** Points of the smallest grid on a triangle: its corners and edge midpoints. */
+const MIN_TRIANGLE_POINTS = 6;
+/** Directions looked in around a surface point for edges and openings. */
+const RING_DIRECTIONS = 8;
 
 /** What the design puts at an object surface point. */
 const UNKNOWN = -1;
 const OPEN = 0;
 const FACE = 1;
 const EDGE = 2;
+/** On a face, but close enough to an edge for the edge's rounding to reach. */
+const FACE_BY_EDGE = 3;
 
 interface TriangleSurface {
   positions: Float32Array;
@@ -50,29 +59,44 @@ function sampleShapeMesh(shape: SampleShape, sphereRadius: number): TriangleSurf
   }
 }
 
-/** Points (xyz triples) on an imported mesh: an even grid per triangle, including its corners and edges. */
+/**
+ * Points (xyz triples) spread over a mesh by area: every triangle earns its
+ * share of the budget and small ones pass theirs on until it is worth a grid,
+ * so neither the number of triangles on a face nor their order hides another
+ * face. Each grid includes the triangle's corners and edge midpoints.
+ */
 export function meshSurfacePoints(surface: TriangleSurface, budget: number = SHORTFALL_SAMPLE_COUNT): Float64Array {
-  const available = Math.min(surface.triCount, Math.floor(surface.positions.length / 9));
-  if (available <= 0) return new Float64Array(0);
-  // At least 2 divisions, so every visited triangle gives its corners and edge midpoints.
-  const divisions = Math.max(2, Math.min(64, Math.floor(Math.sqrt((2 * budget) / available)) - 1));
-  const perTriangle = ((divisions + 1) * (divisions + 2)) / 2;
-  const stride = Math.max(1, Math.ceil((available * perTriangle) / budget));
-  const points = new Float64Array(Math.ceil(available / stride) * perTriangle * 3);
   const p = surface.positions;
-  let out = 0;
-  for (let triangle = 0; triangle < available; triangle += stride) {
+  const available = Math.min(surface.triCount, Math.floor(p.length / 9));
+  const areaOf = (triangle: number): number => {
+    const o = triangle * 9;
+    const abx = p[o + 3] - p[o], aby = p[o + 4] - p[o + 1], abz = p[o + 5] - p[o + 2];
+    const acx = p[o + 6] - p[o], acy = p[o + 7] - p[o + 1], acz = p[o + 8] - p[o + 2];
+    return 0.5 * Math.hypot(aby * acz - abz * acy, abz * acx - abx * acz, abx * acy - aby * acx);
+  };
+  let totalArea = 0;
+  for (let triangle = 0; triangle < available; triangle++) totalArea += areaOf(triangle);
+  if (!(totalArea > 0) || !Number.isFinite(totalArea)) return new Float64Array(0);
+
+  const points: number[] = [];
+  let share = 0;
+  for (let triangle = 0; triangle < available; triangle++) {
+    share += (budget * areaOf(triangle)) / totalArea;
+    if (share < MIN_TRIANGLE_POINTS) continue;
+    // Largest grid of (n + 1)(n + 2) / 2 points within the share.
+    const divisions = Math.max(2, Math.floor((Math.sqrt(8 * share + 1) - 3) / 2));
+    share = Math.min(MIN_TRIANGLE_POINTS, share - ((divisions + 1) * (divisions + 2)) / 2);
     const o = triangle * 9;
     for (let i = 0; i <= divisions; i++) {
       for (let j = 0; i + j <= divisions; j++) {
         const u = i / divisions, v = j / divisions, w = 1 - u - v;
         for (let axis = 0; axis < 3; axis++) {
-          points[out++] = p[o + axis] * w + p[o + 3 + axis] * u + p[o + 6 + axis] * v;
+          points.push(p[o + axis] * w + p[o + 3 + axis] * u + p[o + 6 + axis] * v);
         }
       }
     }
   }
-  return points;
+  return Float64Array.from(points);
 }
 
 /** Points on a built-in sample shape, moved from its triangulation onto the exact surface. */
@@ -219,17 +243,35 @@ function nearestWithin(
   }
 }
 
+/** Voxel size of an extracted surface: no triangle spans more than one cell, and many span a whole one. */
+function voxelSize({ positions: p, triCount }: MarchingCubesResult): number {
+  const available = Math.min(triCount, Math.floor(p.length / 9));
+  const extents: number[] = [];
+  for (let triangle = 0; triangle < available; triangle += Math.max(1, Math.floor(available / 4000))) {
+    let extent = 0;
+    for (let o = triangle * 9; o < triangle * 9 + 3; o++) {
+      extent = Math.max(extent, Math.max(p[o], p[o + 3], p[o + 6]) - Math.min(p[o], p[o + 3], p[o + 6]));
+    }
+    extents.push(extent);
+  }
+  extents.sort((a, b) => a - b);
+  return extents[Math.floor(extents.length * 0.95)] ?? 0;
+}
+
 /**
  * Largest distance from the object's surface to the generated surface, over
  * object surface points where the design asks for solid material. Faces and
  * sharp edges are kept apart: a face that falls short is a wrong dimension,
- * while an edge is always rounded by a fraction of a voxel.
+ * while an edge is always rounded by a fraction of a voxel. That rounding
+ * reaches about a voxel into the faces, so within two voxels of an edge a face
+ * counts as part of it, unless more is missing there than rounding explains.
  *
  * Lattice openings, escape holes and hollow regions reach the object surface on
  * purpose, and the thin rims they leave there are rounded like any other edge.
  * A point counts only when the object's own surface is the nearest boundary of
- * the designed field a little way below it, so neither openings nor their rims
- * are reported as missing material.
+ * the designed field a little way below it and the design stays solid for a
+ * voxel around it, so neither openings nor their rims are reported as missing
+ * material.
  *
  * Returns `sampled: 0` when nothing could be measured: an empty mesh, a design
  * with no material at the surface, or an open lattice after thin-feature
@@ -242,18 +284,42 @@ export function measureSurfaceShortfall(
   designSdf: ObjectSdf,
   params: LatticeParams,
 ): SurfaceShortfall {
-  const unmeasured = { maxShortfall: 0, maxEdgeShortfall: 0, sampled: 0 };
   const solidSkin = !params.noShell && !params.surfaceOnly && effectiveVariant(params) === 'shell_core';
-  if (result.triCount <= 0 || (params.thinSectionFilter > 0 && !solidSkin)) return unmeasured;
+  if (result.triCount <= 0 || (params.thinSectionFilter > 0 && !solidSkin)) return { sampled: 0 };
   const count = points.length / 3;
-  if (count === 0) return unmeasured;
+  if (count === 0) return { sampled: 0 };
 
   // Look half a minimum feature deep, but stay inside the skin when there is one.
   const depth = 0.5 * (solidSkin && params.shellThickness > 0
     ? Math.min(params.minFeatureSize, params.shellThickness)
     : params.minFeatureSize);
   const step = Math.max(1e-4, depth * 0.05);
+  const voxel = voxelSize(result);
+  const rim = 1.25 * voxel;
+  const clearance = 2 * voxel;
   const normal: Vec3 = [0, 0, 0];
+
+  /** Whether an opening within a voxel, an edge within `clearance`, or neither lies along the surface. */
+  const surroundings = (x: number, y: number, z: number): number => {
+    const tangent = normalize(cross(Math.abs(normal[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], normal));
+    const bitangent = cross(normal, tangent);
+    let kind = FACE;
+    for (let direction = 0; direction < RING_DIRECTIONS; direction++) {
+      const angle = (2 * Math.PI * direction) / RING_DIRECTIONS;
+      const c = Math.cos(angle), s = Math.sin(angle);
+      const tx = tangent[0] * c + bitangent[0] * s;
+      const ty = tangent[1] * c + bitangent[1] * s;
+      const tz = tangent[2] * c + bitangent[2] * s;
+      const bx = x + tx * rim - normal[0] * depth;
+      const by = y + ty * rim - normal[1] * depth;
+      const bz = z + tz * rim - normal[2] * depth;
+      if (objectSdf(bx, by, bz) <= -0.25 * depth && designSdf(bx, by, bz) >= 0) return OPEN;
+      // The object falls away faster than its curvature explains: an edge.
+      if (objectSdf(x + tx * clearance, y + ty * clearance, z + tz * clearance) > 0.15 * clearance) kind = FACE_BY_EDGE;
+    }
+    return kind;
+  };
+
   const kinds = new Int8Array(count).fill(UNKNOWN);
   const kindOf = (point: number): number => {
     if (kinds[point] !== UNKNOWN) return kinds[point];
@@ -264,9 +330,10 @@ export function measureSurfaceShortfall(
       // A quarter of the depth still accepts edges down to about 30 degrees.
       const objectDepth = -objectSdf(px, py, pz);
       if (objectDepth >= depth * 0.25 && -designSdf(px, py, pz) >= objectDepth - depth * 0.05) {
-        // Going straight in from a face gains the full depth; near a sharp edge
-        // the adjoining face is closer than that.
-        kinds[point] = objectDepth >= depth * 0.95 ? FACE : EDGE;
+        const around = surroundings(x, y, z);
+        // Going straight in from a face gains the full depth; right at a sharp
+        // edge the adjoining face is closer than that.
+        kinds[point] = around !== OPEN && objectDepth < depth * 0.95 ? EDGE : around;
       }
     }
     return kinds[point];
@@ -290,15 +357,22 @@ export function measureSurfaceShortfall(
   }
 
   // Largest first, so the fields are only evaluated until one point qualifies.
-  // Where the generated surface lies outside the object it is not short of it.
   const order = Array.from({ length: count }, (_, index) => index)
     .filter((point) => distances[point] !== Infinity)
     .sort((a, b) => distances[b] - distances[a]);
-  if (!order.some((point) => kindOf(point) !== OPEN)) return unmeasured;
-  const worst = (kind: number): number => {
-    const point = order.find((candidate) => kindOf(candidate) === kind
-      && objectSdf(closest[candidate * 3], closest[candidate * 3 + 1], closest[candidate * 3 + 2]) < 0);
-    return point === undefined ? 0 : distances[point];
+  const worst = (kind: typeof FACE | typeof EDGE): number | undefined => {
+    let measured = false;
+    for (const point of order) {
+      const own = kindOf(point);
+      if ((own === FACE_BY_EDGE ? (distances[point] > clearance ? FACE : EDGE) : own) !== kind) continue;
+      measured = true;
+      // Where the generated surface lies outside the object it is not short of it.
+      if (objectSdf(closest[point * 3], closest[point * 3 + 1], closest[point * 3 + 2]) < 0) return distances[point];
+    }
+    return measured ? 0 : undefined;
   };
-  return { maxShortfall: worst(FACE), maxEdgeShortfall: worst(EDGE), sampled: count };
+  const maxShortfall = worst(FACE);
+  const maxEdgeShortfall = worst(EDGE);
+  if (maxShortfall === undefined && maxEdgeShortfall === undefined) return { sampled: 0 };
+  return { maxShortfall, maxEdgeShortfall, sampled: count };
 }

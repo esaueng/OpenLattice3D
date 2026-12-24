@@ -114,7 +114,9 @@ export function runProceduralValidation(
       msg.params.toleranceMm,
     )
     : outward;
-  const minThickness = checkMinThickness(sdf, result, msg.params.minFeatureSize, 200, onProgress);
+  const minThickness = checkMinThickness(
+    sdf, result, msg.params.minFeatureSize, 200, onProgress, isPerforatedBand(msg.params) ? objectSdf : null,
+  );
   const { manifold, disconnected } = checkTopology(result);
   const warnings = [
     ...unmeasuredWarnings(outerDeviation, minThickness, true),

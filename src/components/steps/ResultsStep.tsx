@@ -229,10 +229,12 @@ export function OuterDeviationDetail({ outerDeviation }: { outerDeviation: Valid
     return <>Not measured: no usable deviation samples · limit {outerDeviation.tolerance} mm</>;
   }
   const outside = <span className="mono">{outerDeviation.maxDeviation.toFixed(3)} mm</span>;
-  if (outerDeviation.maxShortfall === undefined) return <>Max {outside} outside · limit {outerDeviation.tolerance} mm</>;
   return (
     <>
-      Max {outside} outside, <span className="mono">{outerDeviation.maxShortfall.toFixed(3)} mm</span> short
+      Max {outside} outside
+      {outerDeviation.maxShortfall !== undefined && (
+        <>, <span className="mono">{outerDeviation.maxShortfall.toFixed(3)} mm</span> short</>
+      )}
       {outerDeviation.maxEdgeShortfall !== undefined && (
         <> · sharp edges <span className="mono">{outerDeviation.maxEdgeShortfall.toFixed(3)} mm</span> short</>
       )}

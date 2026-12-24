@@ -135,6 +135,12 @@ endsolid test`;
     expect(mesh.triCount).toBe(2);
   });
 
+  it('reads "facet normal" in a name as part of the name', () => {
+    const mesh = parseText(`solid facet normal plate\n${facetAt(0)}endsolid plate facet normal model\nsolid b\n${facetAt(2)}endsolid b facet normal`);
+    expect([0, 1].map((i) => mesh.positions[i * 9])).toEqual([0, 2]);
+    expect(mesh.triCount).toBe(2);
+  });
+
   it('applies the triangle budget across solids and rejects a broken later solid', () => {
     const second = `solid a\n${facetAt(0)}${facetAt(1)}endsolid a\nsolid b\n${facetAt(2)}endsolid b`;
     expect(() => parseSTL(new TextEncoder().encode(second).buffer as ArrayBuffer, { ...DEFAULT_IMPORT_LIMITS, maxTriangles: 2 }))

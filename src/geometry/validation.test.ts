@@ -10,7 +10,7 @@ import {
   topologyWarnings,
 } from './validation';
 import { DEFAULT_PARAMS } from '../types/project';
-import type { MarchingCubesResult } from './marching-cubes';
+import { marchingCubes, type MarchingCubesResult } from './marching-cubes';
 
 function planarSurface(x: number): MarchingCubesResult {
   return {
@@ -105,16 +105,35 @@ describe('thickness rays that clip an edge', () => {
     normals: new Float32Array(3), triCount: 1,
   });
 
-  it('does not read a hole rim on a curved face as a thin wall', () => {
-    // A 4 mm hole along z through a solid ball: a ray leaving the hole wall just
-    // under the surface runs almost parallel to it and exits after a short chord.
-    const sdf = (x: number, y: number, z: number) => Math.max(Math.hypot(x, y, z) - 5, 2 - Math.hypot(x, y));
-    const z = 4.5;
-    const chord = Math.sqrt(5 * 5 - z * z) - 2;
-    expect(chord).toBeLessThan(0.8);
+  /** A 4 mm hole along z through a solid ball. */
+  const drilledBall = (radius: number) => (x: number, y: number, z: number) =>
+    Math.max(Math.hypot(x, y, z) - radius, 2 - Math.hypot(x, y));
+
+  it('does not read a near-square hole rim on a curved face as a thin wall', () => {
+    // Just under the surface a ray leaving the hole wall runs almost parallel to
+    // the surface and exits after a short chord.
+    const sdf = drilledBall(15);
+    const z = 14.85;
+    expect(Math.sqrt(15 * 15 - z * z) - 2).toBeLessThan(0.8);
     expect(checkMinThickness(sdf, probe(2, 0, z), 0.8, 1).sampled).toBe(0);
-    // Halfway down, the same hole wall has real material behind it.
-    expect(checkMinThickness(sdf, probe(2, 0, 0), 0.8, 1).absoluteMin).toBeCloseTo(3, 3);
+    // Slightly lower, the same hole wall has real material behind it.
+    expect(checkMinThickness(sdf, probe(2, 0, 14.5), 0.8, 1).absoluteMin).toBeCloseTo(Math.sqrt(15 * 15 - 14.5 * 14.5) - 2, 3);
+  });
+
+  it('gives only the hole rims of a perforated band more room, not its own thin parts', () => {
+    // On a tighter curve the rim sharpens to 64 degrees.
+    const ball = (x: number, y: number, z: number) => Math.hypot(x, y, z) - 5;
+    const rim = probe(2, 0, 4.5);
+    expect(checkMinThickness(drilledBall(5), rim, 0.8, 1).passed).toBe(false);
+    expect(checkMinThickness(drilledBall(5), rim, 0.8, 1, undefined, ball).sampled).toBe(0);
+    // Two faces of the object meeting at 64 degrees are thin in a band as well.
+    const half = (32 * Math.PI) / 180;
+    const wedge = (x: number, y: number) => Math.abs(x) * Math.cos(half) - y * Math.sin(half);
+    const tip = probe(0.2 * Math.tan(half), 0.2, 0);
+    expect(checkMinThickness(wedge, tip, 0.8, 1, undefined, wedge)).toMatchObject({ passed: false, sampled: 1 });
+    // So is a thin wall between two holes.
+    const holes = (x: number, y: number, z: number) => Math.max(ball(x, y, z), 2 - Math.hypot(x - 2.2, y), 2 - Math.hypot(x + 2.2, y));
+    expect(checkMinThickness(holes, probe(0.2, 0, 0), 0.8, 1, undefined, ball).absoluteMin).toBeCloseTo(0.4, 3);
   });
 
   it('still fails thin struts, thin curved walls and sharp wedges', () => {
@@ -127,6 +146,19 @@ describe('thickness rays that clip an edge', () => {
     const wedge = (x: number, y: number) => Math.abs(x) * Math.cos(half) - y * Math.sin(half);
     const result = checkMinThickness(wedge, probe(0.8 * Math.tan(half), 0.8, 0), 0.8, 1);
     expect(result).toMatchObject({ passed: false, sampled: 1 });
+  });
+
+  it.each([50, 60, 70])('still finds the thin tip of a %i degree cone', (angle) => {
+    const half = (angle / 2) * (Math.PI / 180);
+    // A cone with its tip at the top and a base that meets the side at a right angle.
+    const cone = (x: number, y: number, z: number) => Math.max(
+      Math.hypot(x, y) * Math.cos(half) + z * Math.sin(half),
+      Math.hypot(x, y, z) - 6,
+    );
+    const mesh = marchingCubes(cone, { min: [-5, -5, -7], max: [5, 5, 1] }, 80);
+    const thickness = checkMinThickness(cone, mesh, 0.8, mesh.triCount);
+    expect(thickness.passed).toBe(false);
+    expect(thickness.absoluteMin).toBeLessThan(0.75);
   });
 });
 

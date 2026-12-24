@@ -17,6 +17,15 @@ describe('ResultsStep outer deviation detail', () => {
     expect(html).not.toContain('Not measured');
   });
 
+  it('leaves out the half that was not measured instead of showing 0 mm', () => {
+    const edges = render({ passed: true, maxDeviation: 0.01, maxEdgeShortfall: 0.4, tolerance: 0.2, sampled: 2000 });
+    expect(edges).toContain('0.400 mm');
+    expect(edges).not.toContain('0.000 mm');
+    const faces = render({ passed: true, maxDeviation: 0.01, maxShortfall: 0.05, tolerance: 0.2, sampled: 2000 });
+    expect(faces).toContain('0.050 mm');
+    expect(faces).not.toContain('sharp edges');
+  });
+
   it('shows an unmeasured deviation as not measured, never as Max 0.000 mm', () => {
     const html = render({ passed: false, maxDeviation: 0, tolerance: 0.2, sampled: 0 });
     expect(html).toContain('Not measured');
