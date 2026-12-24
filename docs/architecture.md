@@ -57,7 +57,8 @@ Three production paths are supported:
   workers and the packed mesh between runs; `KernelPool` merges tiles by id.
   Every derived quantity is computed in TypeScript (`scene.ts`), and escape-hole
   centres are an input. Where the kernel cannot run, or a tile worker crashes,
-  the run continues on the TypeScript paths below. See
+  the run continues on the TypeScript paths below. If the generation worker
+  itself crashes, the page retries the run there once. See
   `docs/performance/wasm-kernel.md`.
 - `cpu-tiled` splits procedural and imported-mesh grids into bounded 32-cell
   tiles, skips tiles proven to be outside the active region, runs a capped

@@ -142,6 +142,8 @@ export interface WorkerMessage {
   type: 'generate' | 'validate' | 'cancel' | 'prepare';
   /** Identifies the imported mesh across runs, so its search tree is built once. */
   meshKey?: number;
+  /** Leave the WebAssembly kernel out of this run: an earlier attempt crashed the worker. */
+  typescriptOnly?: boolean;
   /** The sender keeps this worker between runs: post `idle` when it can take another. */
   persistent?: boolean;
   // For generate:
@@ -500,7 +502,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
       const shape = isDemoGrid ? null : (msg.sampleShape || (msg.sphereMode ? 'sphere' : null));
       const isSurfacePolygon = !isDemoGrid && isPerforatedBand(params);
 
-      if (!isDemoGrid && !isSurfacePolygon) {
+      if (!isDemoGrid && !isSurfacePolygon && !msg.typescriptOnly) {
         usedKernel = await generateWithKernel(msg, shape, generationSeed, resolution, progressReporter);
         if (usedKernel) return;
       }

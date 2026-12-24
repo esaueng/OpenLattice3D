@@ -39,6 +39,8 @@ export type GenerationResponse = GenerationProgressResponse | GenerationResultRe
 
 export type WorkerErrorLike = {
   message?: string;
+  /** Set when no worker could be started, rather than a running one crashing. */
+  starting?: boolean;
   preventDefault?: () => void;
 };
 
@@ -55,6 +57,8 @@ export interface GenerationWorkerCallbacks {
   onResult(response: GenerationResultResponse): void;
   /** `cause` is 'worker' when the worker itself failed, or a cause the worker reported. */
   onFailure(message: string, cause?: FailureCause): void;
+  /** Called first when a running worker crashed. Return true to recover; `onFailure` is then not called. */
+  onCrash?(message: string): boolean;
 }
 
 type ActiveSession = {
@@ -149,7 +153,8 @@ export class GenerationWorkerController {
       const detail = typeof event.message === 'string' && event.message.trim()
         ? `: ${event.message.trim()}`
         : '';
-      this.fail(session, `Generation worker crashed${detail}`, 'worker');
+      if (event.starting) this.fail(session, `Could not start generation worker${detail}`, 'worker');
+      else this.fail(session, `Generation worker crashed${detail}`, 'worker', true);
     };
     worker.onmessageerror = () => {
       this.fail(session, 'Generation worker returned an unreadable response', 'worker');
@@ -208,10 +213,11 @@ export class GenerationWorkerController {
     session.callbacks.onResult(response);
   }
 
-  private fail(session: ActiveSession, message: string, cause?: FailureCause): void {
+  private fail(session: ActiveSession, message: string, cause?: FailureCause, crashed = false): void {
     if (!this.isCurrent(session)) return;
     this.active = null;
     session.worker.terminate();
+    if (crashed && session.callbacks.onCrash?.(message)) return;
     if (cause) session.callbacks.onFailure(message, cause);
     else session.callbacks.onFailure(message);
   }

@@ -56,7 +56,8 @@ arithmetic is fixed-width, so the same input gives the same bytes in every
 browser. Tiles are merged by id, so worker count and timing do not matter.
 
 The generation worker and its tile workers stay alive between runs, and an
-imported mesh is packed once when it is opened.
+imported mesh is packed once when it is opened, and freed when another model
+replaces it.
 
 ## Results
 
@@ -103,7 +104,9 @@ macOS, phones, and processors with few cores.
 The kernel needs WebAssembly SIMD (Chrome 91, Firefox 89, Safari 16.4) and a
 content security policy with `'wasm-unsafe-eval'`. Without either, or if a tile
 worker crashes, generation continues on the TypeScript path and the run log
-names the backend that was used (`wasm-tiled`, `cpu-tiled` or `cpu-single`).
+names the backend that was used (`wasm-tiled`, `cpu-tiled` or `cpu-single`). A
+crash of the generation worker itself is retried once on that path, unless the
+run was cancelled.
 
 Perforated hexagon and triangle bands and the comparison grid always
 use TypeScript: they are built from a global set of relaxed surface points. A

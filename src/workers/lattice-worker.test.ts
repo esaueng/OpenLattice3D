@@ -129,6 +129,15 @@ describe('generation worker with the kernel', () => {
     expect(result!.triCount).toBeGreaterThan(0);
   });
 
+  it('leaves the kernel out when asked to, after a crash', async () => {
+    const worker = await startWorker(true, () => { throw new Error('No workers here'); });
+    const { result, messages } = await worker.generate({
+      params: params({}), resolution: 24, generationSeed: 0, sampleShape: 'cube', sphereRadius: 25, typescriptOnly: true,
+    });
+    expect(result!.backend).toMatch(/^cpu-/);
+    expect(messages.join('\n')).not.toContain('wasm');
+  });
+
   it('stops on cancel, keeps its workers and generates again', async () => {
     // One tile per turn of the event loop, so that the cancel arrives between tiles.
     class Slow extends InlineKernelWorker {

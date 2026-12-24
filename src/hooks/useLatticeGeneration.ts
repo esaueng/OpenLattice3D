@@ -21,10 +21,12 @@ import {
 } from '../utils/browser-features';
 import { isSheetType } from '../geometry/lattice';
 import { meshKeyFor } from '../utils/mesh-key';
+import { kernelSupports } from '../workers/kernel/scene';
 import { GenerationEngine } from './generation-engine';
 import {
   GenerationWorkerController,
   type GenerationResultResponse,
+  type GenerationWorkerCallbacks,
   type GenerationWorkerLike,
 } from './generation-worker-controller';
 import { parseValidationResponse } from './validation-response';
@@ -44,16 +46,17 @@ function buildGenerationTransferList(msg: WorkerMessage): Transferable[] {
 }
 
 function buildValidationTransferList(msg: ValidationWorkerMessage): Transferable[] {
-  const transfers: Transferable[] = [];
-  if (msg.positions) transfers.push(msg.positions.buffer);
-  if (msg.normals) transfers.push(msg.normals.buffer);
-  for (const part of msg.parts ?? []) transfers.push(part.positions.buffer, part.normals.buffer);
-  if (msg.meshPositions) transfers.push(msg.meshPositions.buffer);
-  if (msg.meshNormals) transfers.push(msg.meshNormals.buffer);
-  if (msg.surfaceSamplePositions) transfers.push(msg.surfaceSamplePositions.buffer);
-  if (msg.surfaceSampleNormals) transfers.push(msg.surfaceSampleNormals.buffer);
-  if (msg.surfaceSampleHoleScales) transfers.push(msg.surfaceSampleHoleScales.buffer);
-  return transfers;
+  // A set, because two arrays may share a buffer and a buffer can be sent only once.
+  const buffers = new Set<Transferable>();
+  if (msg.positions) buffers.add(msg.positions.buffer);
+  if (msg.normals) buffers.add(msg.normals.buffer);
+  for (const part of msg.parts ?? []) buffers.add(part.positions.buffer).add(part.normals.buffer);
+  if (msg.meshPositions) buffers.add(msg.meshPositions.buffer);
+  if (msg.meshNormals) buffers.add(msg.meshNormals.buffer);
+  if (msg.surfaceSamplePositions) buffers.add(msg.surfaceSamplePositions.buffer);
+  if (msg.surfaceSampleNormals) buffers.add(msg.surfaceSampleNormals.buffer);
+  if (msg.surfaceSampleHoleScales) buffers.add(msg.surfaceSampleHoleScales.buffer);
+  return [...buffers];
 }
 
 /** Lets the page draw a newly opened model before the workers start. */
@@ -133,21 +136,24 @@ export function useLatticeGeneration(): LatticeGenerationControls {
 
     const runId = generationRunRef.current;
 
-    let worker: GenerationWorkerLike;
-    try {
-      worker = engine.lease();
-    } catch (error) {
-      const detail = error instanceof Error && error.message ? `: ${error.message}` : '';
-      const message = `Could not create generation worker${detail}`;
-      store.addLog(message, 'error');
-      store.setGenerating(false);
-      store.setDemoModeActive(false);
-      store.setProgress(0, 'Generation failed');
-      store.setGenerationError(message);
-      trackUsage('generation_failed');
-      trackDiagnostic('error_worker');
-      return;
-    }
+    const leaseWorker = (): GenerationWorkerLike | null => {
+      try {
+        return engine.lease();
+      } catch (error) {
+        const detail = error instanceof Error && error.message ? `: ${error.message}` : '';
+        const message = `Could not create generation worker${detail}`;
+        store.addLog(message, 'error');
+        store.setGenerating(false);
+        store.setDemoModeActive(false);
+        store.setProgress(0, 'Generation failed');
+        store.setGenerationError(message);
+        trackUsage('generation_failed');
+        trackDiagnostic('error_worker');
+        return null;
+      }
+    };
+    const worker = leaseWorker();
+    if (!worker) return;
     const generationStartedAt = performance.now();
     // Counted from the run's own inputs: unit cells across the model's bounding box.
     const cellEstimate = latticeCellCount(
@@ -184,22 +190,25 @@ export function useLatticeGeneration(): LatticeGenerationControls {
       keepInTris: Array.from(store.keepInTris),
     };
 
-    if (store.originalMesh) {
-      const geometryBuffers = createBackendGeometryBuffers(
-        store.originalMesh.positions,
-        store.originalMesh.normals,
-        store.originalMesh.triCount,
-        browserFeatures
-      );
-      msg.meshPositions = geometryBuffers.positions;
-      msg.meshNormals = geometryBuffers.normals;
-      msg.meshTriCount = geometryBuffers.triCount;
-      msg.meshKey = meshKeyFor(store.originalMesh);
-      msg.meshBufferKind = geometryBuffers.kind;
-      store.addLog(`Mesh buffers: ${geometryBuffers.kind === 'shared' ? 'SharedArrayBuffer' : 'ArrayBuffer transfer'} path active`);
-    }
-
-    const transferList = buildGenerationTransferList(msg);
+    /** Send the run, with its own copy of an imported mesh, to the worker just leased. */
+    const postRun = (typescriptOnly: boolean) => {
+      const message: WorkerMessage = typescriptOnly ? { ...msg, typescriptOnly } : { ...msg };
+      if (store.originalMesh) {
+        const geometryBuffers = createBackendGeometryBuffers(
+          store.originalMesh.positions,
+          store.originalMesh.normals,
+          store.originalMesh.triCount,
+          browserFeatures
+        );
+        message.meshPositions = geometryBuffers.positions;
+        message.meshNormals = geometryBuffers.normals;
+        message.meshTriCount = geometryBuffers.triCount;
+        message.meshKey = meshKeyFor(store.originalMesh);
+        message.meshBufferKind = geometryBuffers.kind;
+        store.addLog(`Mesh buffers: ${geometryBuffers.kind === 'shared' ? 'SharedArrayBuffer' : 'ArrayBuffer transfer'} path active`);
+      }
+      workerController.post(message, buildGenerationTransferList(message));
+    };
 
     const startValidation = (resp: GenerationResultResponse) => {
       if (generationRunRef.current !== runId) return;
@@ -305,7 +314,7 @@ export function useLatticeGeneration(): LatticeGenerationControls {
       }
     };
 
-    workerController.start(worker, {
+    const callbacks: GenerationWorkerCallbacks = {
       onProgress: (resp) => {
         const current = useStore.getState();
         current.setProgress(resp.progress, resp.message);
@@ -363,6 +372,26 @@ export function useLatticeGeneration(): LatticeGenerationControls {
         trackUsage('generation_failed');
         trackFailureCause(cause);
       },
+    };
+    workerController.start(worker, {
+      ...callbacks,
+      // The kernel shares this worker, so its crash gets the same fallback as
+      // a tile worker's, once: the second attempt has no such handler.
+      onCrash: (message) => {
+        if (!kernelSupports(store.params)) return false;
+        const current = useStore.getState();
+        current.addLog(`${message}. Retrying once on the TypeScript path`, 'warn');
+        current.setProgress(0, 'Retrying...');
+        trackFailureCause('worker');
+        const replacement = leaseWorker();
+        if (!replacement) {
+          releaseModelSubscription();
+          return true;
+        }
+        workerController.start(replacement, callbacks);
+        postRun(true);
+        return true;
+      },
     });
 
     // A run belongs to its model. Replacing the model (import, sample, reset,
@@ -384,7 +413,7 @@ export function useLatticeGeneration(): LatticeGenerationControls {
       current.addLog('Generation cancelled because the model changed', 'warn');
     });
 
-    workerController.post(msg, transferList);
+    postRun(false);
   }, [canGenerate, engine, notifyGenerationComplete, releaseModelSubscription, stopRun, workerController]);
 
   const cancelGeneration = useCallback(() => {
@@ -404,7 +433,8 @@ export function useLatticeGeneration(): LatticeGenerationControls {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const warmUp = () => {
       const { originalMesh, sphereMode } = useStore.getState();
-      const model = originalMesh ?? (sphereMode ? engine : null);
+      // Without a model there is still an earlier one to let go of.
+      const model = originalMesh ?? (sphereMode || warmed ? engine : null);
       if (!model || model === warmed) return;
       clearTimeout(timer);
       timer = setTimeout(() => {

@@ -90,6 +90,34 @@ describe('main generation worker lifecycle', () => {
     expect(causes).toEqual(['worker']);
   });
 
+  it('offers a crash for recovery before reporting it, but no other failure and never after a cancel', () => {
+    const cases: [(worker: FakeWorker) => void, boolean][] = [
+      [(worker) => worker.crash('boom'), true],
+      [(worker) => worker.onerror?.({ message: 'blocked', starting: true }), false],
+      [(worker) => worker.messageError(), false],
+      [(worker) => worker.emit({ type: 'error', message: 'too thin', diagnostic: 'worker' }), false],
+    ];
+    for (const [fail, offered] of cases) {
+      for (const recovers of [true, false]) {
+        const worker = new FakeWorker();
+        const controller = new GenerationWorkerController();
+        const state = harness();
+        const crashes: string[] = [];
+        controller.start(worker, { ...state.callbacks, onCrash: (message) => { crashes.push(message); return recovers; } });
+        fail(worker);
+        expect(crashes).toEqual(offered ? ['Generation worker crashed: boom'] : []);
+        expect(state.failures).toHaveLength(offered && recovers ? 0 : 1);
+      }
+    }
+    const worker = new FakeWorker();
+    const controller = new GenerationWorkerController(() => undefined);
+    const crashes: string[] = [];
+    controller.start(worker, { ...harness().callbacks, onCrash: (message) => { crashes.push(message); return true; } });
+    controller.cancel({ type: 'cancel' });
+    worker.crash();
+    expect(crashes).toEqual([]);
+  });
+
   it('accepts a fixed progress cause and rejects any other value as malformed', () => {
     const worker = new FakeWorker();
     const seen: unknown[] = [];

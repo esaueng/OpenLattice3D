@@ -35,7 +35,8 @@ class Lease implements GenerationWorkerLike {
 }
 
 function isIdle(value: unknown): value is WorkerIdleMessage {
-  return typeof value === 'object' && value !== null && (value as WorkerIdleMessage).type === 'idle';
+  return typeof value === 'object' && value !== null
+    && (value as WorkerIdleMessage).type === 'idle' && typeof (value as WorkerIdleMessage).keep === 'boolean';
 }
 
 export class GenerationEngine {
@@ -43,6 +44,8 @@ export class GenerationEngine {
   /** The lease whose run the worker is on; it may have ended while the worker winds down. */
   private running: Lease | null = null;
   private waiting: Lease | null = null;
+  /** The newest preparation asked for while the worker was busy. */
+  private preparation: Queued | null = null;
   private watchdog: unknown = null;
   private readonly createWorker: () => GenerationWorkerLike;
   private readonly schedule: (task: () => void, delayMs: number) => unknown;
@@ -66,11 +69,22 @@ export class GenerationEngine {
     return lease;
   }
 
-  /** Warm the worker up, and pack an imported mesh, before the first run needs it. */
+  /**
+   * Warm the worker up for a model before its first run: pack an imported mesh
+   * and let go of the one before. Waits for a run in progress; a run that is
+   * already waiting makes it unnecessary.
+   */
   prepare(message: Omit<WorkerMessage, 'type'>, transfer: Transferable[] = []): void {
-    if (this.running) return;
+    this.preparation = { message: { ...message, type: 'prepare' } satisfies WorkerMessage, transfer };
+    if (!this.running) this.sendPreparation();
+  }
+
+  private sendPreparation(): void {
+    const item = this.preparation;
+    this.preparation = null;
+    if (!item) return;
     try {
-      this.ensureWorker().postMessage({ ...message, type: 'prepare' } satisfies WorkerMessage, transfer);
+      this.ensureWorker().postMessage(item.message, item.transfer);
     } catch {
       // Only a head start; the run itself reports a worker that cannot start.
       this.drop();
@@ -81,6 +95,7 @@ export class GenerationEngine {
     if (this.running) this.running.ended = true;
     this.running = null;
     this.waiting = null;
+    this.preparation = null;
     this.drop();
   }
 
@@ -109,17 +124,36 @@ export class GenerationEngine {
       this.watchdog = null;
       this.running = null;
       this.drop();
-      this.flush();
+      this.startNext();
     }, CANCEL_GRACE_MS);
   }
 
+  /** Give the worker to the waiting run. Throws, with nothing left running, if that fails. */
   private flush(): void {
     const lease = this.waiting;
     if (!lease || lease.queue.length === 0) return;
     this.waiting = null;
-    this.running = lease;
-    const worker = this.ensureWorker();
-    for (const { message, transfer } of lease.queue.splice(0)) worker.postMessage(message, transfer);
+    this.preparation = null;
+    try {
+      const worker = this.ensureWorker();
+      this.running = lease;
+      for (const { message, transfer } of lease.queue.splice(0)) worker.postMessage(message, transfer);
+    } catch (error) {
+      this.running = null;
+      this.drop();
+      throw error;
+    }
+  }
+
+  /** Outside any call by the run's owner, so a failure is reported to it as an event. */
+  private startNext(): void {
+    const lease = this.waiting;
+    try {
+      this.flush();
+    } catch (error) {
+      if (!lease?.ended) lease?.onerror?.({ message: error instanceof Error ? error.message : undefined, starting: true });
+    }
+    if (!this.running) this.sendPreparation();
   }
 
   private ensureWorker(): GenerationWorkerLike {
@@ -128,11 +162,11 @@ export class GenerationEngine {
     this.worker = worker;
     worker.onmessage = (event) => {
       if (this.worker !== worker) return;
-      if (isIdle(event.data)) {
-        this.settle(event.data.keep);
-        return;
-      }
-      if (this.running && !this.running.ended) this.running.onmessage?.(event);
+      const lease = this.running;
+      if (isIdle(event.data)) this.settle(event.data.keep);
+      // Idle before the run has ended is no answer to it: its owner refuses
+      // the message as malformed instead of waiting for ever.
+      if (lease && !lease.ended) lease.onmessage?.(event);
     };
     worker.onerror = (event) => {
       if (this.worker !== worker) return;
@@ -156,7 +190,7 @@ export class GenerationEngine {
     this.watchdog = null;
     this.running = null;
     if (!keep) this.drop();
-    this.flush();
+    this.startNext();
   }
 
   private drop(): void {

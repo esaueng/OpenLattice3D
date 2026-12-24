@@ -17,8 +17,10 @@ function setup() {
   const workers: FakeWorker[] = [];
   const timers = new Map<number, { task: () => void; delayMs: number }>();
   let handles = 0;
+  let blocked = false;
   const engine = new GenerationEngine(
     () => {
+      if (blocked) throw new Error('blocked');
       workers.push(new FakeWorker());
       return workers.at(-1)!;
     },
@@ -40,7 +42,7 @@ function setup() {
     lease.postMessage(message);
     return lease;
   };
-  return { engine, workers, timers, elapse, start };
+  return { engine, workers, timers, elapse, start, block: (value: boolean) => { blocked = value; } };
 }
 
 describe('GenerationEngine', () => {
@@ -118,6 +120,44 @@ describe('GenerationEngine', () => {
     const failing = new GenerationEngine(() => { throw new Error('blocked'); });
     expect(() => failing.prepare({})).not.toThrow();
     expect(() => failing.lease()).toThrow('blocked');
+  });
+
+  it('reports a run whose replacement worker cannot start', () => {
+    const { workers, elapse, start, block } = setup();
+    start('a').terminate();
+    const second = start('b');
+    block(true);
+    expect(elapse).not.toThrow();
+    expect(second.onerror).toHaveBeenCalledExactlyOnceWith({ message: 'blocked', starting: true });
+    second.terminate();
+    // Nothing is left behind: the next run starts as soon as workers do.
+    block(false);
+    start('c');
+    expect(workers.at(-1)!.sent).toEqual(['c']);
+  });
+
+  it('passes on an idle message without a verdict, or during a run, as a malformed reply', () => {
+    for (const data of [{ type: 'idle' }, { type: 'idle', keep: true }]) {
+      const { workers, start } = setup();
+      const lease = start('a');
+      workers[0].onmessage?.({ data });
+      expect(lease.onmessage).toHaveBeenCalledExactlyOnceWith({ data });
+    }
+  });
+
+  it('sends the newest preparation once the worker is free, unless a run comes first', () => {
+    const { engine, workers, start } = setup();
+    start('a').terminate();
+    engine.prepare({ meshKey: 1 });
+    engine.prepare({ meshKey: 2 });
+    expect(workers[0].sent).toHaveLength(2);
+    workers[0].idle();
+    expect(workers[0].sent.slice(2)).toEqual([{ type: 'prepare', meshKey: 2 }]);
+    start('b').terminate();
+    engine.prepare({ meshKey: 3 });
+    start('c');
+    workers[0].idle();
+    expect(workers[0].sent.at(-1)).toBe('c');
   });
 
   it('stops the worker when disposed', () => {
