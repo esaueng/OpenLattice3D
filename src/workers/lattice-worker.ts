@@ -13,7 +13,7 @@ import {
 } from '../geometry/marching-cubes';
 import type { GridSdfSampler } from '../geometry/marching-cubes';
 import { openField, openingIsResolvable } from '../geometry/morphology';
-import { buildSampleShapeLattice, buildSurfaceHexLattice, buildSphereLattice } from '../geometry/lattice';
+import { buildSampleShapeLattice, buildSurfaceHexLattice } from '../geometry/lattice';
 import {
   DEFAULT_SAMPLE_SPHERE_RADIUS,
   SAMPLE_SHAPE_DIMENSIONS,
@@ -158,7 +158,6 @@ export interface WorkerMessage {
   resolution?: number;
   keepOutTris?: number[];
   keepInTris?: number[];
-  demoMode?: boolean;
   generationSeed?: number;
 }
 
@@ -199,10 +198,9 @@ export interface WorkerIdleMessage {
   keep: boolean;
 }
 
-function thinFilterSkippedMessage(params: LatticeParams, spacing: Vec3, resolution: number): string {
-  const largestSpacing = Math.max(...spacing);
-  const needed = Math.ceil((2 * largestSpacing / params.thinSectionFilter) * resolution);
-  return `Cannot remove features under ${params.thinSectionFilter}mm at this grid: samples are ${largestSpacing.toFixed(2)}mm apart. Raise export resolution to about ${needed} or increase the threshold.`;
+function thinFilterSkippedMessage(params: LatticeParams, spacing: Vec3): string {
+  const limit = params.thinSectionFilter;
+  return `Cannot remove features under ${limit} mm at ${Math.max(...spacing).toFixed(2)} mm detail. It takes ${Number((limit / 2).toFixed(3))} mm detail or finer.`;
 }
 
 function meshBounds(positions: Float32Array): { min: Vec3; max: Vec3 } {
@@ -293,7 +291,7 @@ async function generateWithKernel(
       message: `Geometry ready via wasm-tiled in ${Math.round(performance.now() - started)}ms (${kernelEngine.workers} workers)`,
     } as WorkerResponse);
     response.backend = 'wasm-tiled';
-    if (opening && !openingRuns) response.thinFilterSkipped = thinFilterSkippedMessage(params, spacing, resolution);
+    if (opening && !openingRuns) response.thinFilterSkipped = thinFilterSkippedMessage(params, spacing);
     postWorkerMessage(response, generatedResultTransferList(response));
     return true;
   } catch (err: unknown) {
@@ -478,9 +476,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
       // Pick the memory limit for the path this run will take and refuse an
       // oversized grid before building a BVH, sampling or scheduling tiles.
       // cpu-single holds the whole field; cpu-tiled only one tile per worker.
-      const fullFieldReason = msg.demoMode
-        ? 'the comparison grid runs in a single worker'
-        : fullFieldRequirement(params);
+      const fullFieldReason = fullFieldRequirement(params);
       assertGenerationGrid(
         [resolution, resolution, resolution],
         fullFieldReason === null ? 'cpu-tiled' : 'cpu-single',
@@ -498,75 +494,15 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
       let bvh: MeshBVH | null = null;
       let surfaceSamples: SurfaceHexSample[] = [];
 
-      const isDemoGrid = Boolean(msg.demoMode);
-      const shape = isDemoGrid ? null : (msg.sampleShape || (msg.sphereMode ? 'sphere' : null));
-      const isSurfacePolygon = !isDemoGrid && isPerforatedBand(params);
+      const shape = msg.sampleShape || (msg.sphereMode ? 'sphere' : null);
+      const isSurfacePolygon = isPerforatedBand(params);
 
-      if (!isDemoGrid && !isSurfacePolygon && !msg.typescriptOnly) {
+      if (!isSurfacePolygon && !msg.typescriptOnly) {
         usedKernel = await generateWithKernel(msg, shape, generationSeed, resolution, progressReporter);
         if (usedKernel) return;
       }
 
-      if (isDemoGrid) {
-        const pad = params.cellSize * 0.5;
-        const demoTypes: LatticeParams['latticeType'][] = [
-          'gyroid', 'schwarzP', 'schwarzD', 'neovius', 'iwp', 'bcc',
-          'octet', 'diamond', 'hexagon', 'triangle', 'voronoi', 'spinodal',
-        ];
-        const cols = 4;
-        const rows = Math.ceil(demoTypes.length / cols);
-        const spacing = Math.max(20, params.cellSize * 2.6);
-        const demoRadius = Math.max(7, Math.min(10, (msg.sphereRadius || 25) * 0.35));
-        const windowHalf = Math.max(demoRadius + 1.8, spacing * 0.42);
-        const baseParams: LatticeParams = { ...params, variant: 'shell_core', surfaceOnly: false, noShell: false };
-
-        const boxSdf = (x: number, y: number, z: number, hx: number, hy: number, hz: number) => {
-          const dx = Math.abs(x) - hx;
-          const dy = Math.abs(y) - hy;
-          const dz = Math.abs(z) - hz;
-          const outside = Math.sqrt(Math.max(dx, 0) ** 2 + Math.max(dy, 0) ** 2 + Math.max(dz, 0) ** 2);
-          const inside = Math.min(Math.max(dx, dy, dz), 0);
-          return outside + inside;
-        };
-
-        const cells = demoTypes.map((latticeType, index) => {
-          const col = index % cols;
-          const row = Math.floor(index / cols);
-          const cx = (col - (cols - 1) / 2) * spacing;
-          const cz = (row - (rows - 1) / 2) * spacing;
-          const localParams: LatticeParams = { ...baseParams, latticeType };
-          const sphereSdf = buildSphereLattice(demoRadius, localParams, generationSeed);
-          return {
-            cx,
-            cz,
-            sdf: (x: number, y: number, z: number) => {
-              const localX = x - cx;
-              const localZ = z - cz;
-              return Math.max(
-                sphereSdf(localX, y, localZ),
-                boxSdf(localX, y, localZ, windowHalf, demoRadius + 2.2, windowHalf)
-              );
-            },
-          };
-        });
-
-        const extentX = ((cols - 1) * spacing) * 0.5 + windowHalf + pad;
-        const extentZ = ((rows - 1) * spacing) * 0.5 + windowHalf + pad;
-        const extentY = demoRadius + 2.5 + pad;
-        bounds = { min: [-extentX, -extentY, -extentZ], max: [extentX, extentY, extentZ] };
-
-        sdf = (x, y, z) => {
-          let d = Infinity;
-          for (const c of cells) d = Math.min(d, c.sdf(x, y, z));
-          return d;
-        };
-
-        postMessage({
-          type: 'progress',
-          progress: 0.06,
-          message: `Demo grid ready: ${demoTypes.length} lattice types tiled on spheres`
-        } as WorkerResponse);
-      } else if (shape) {
+      if (shape) {
         const pad = params.cellSize * 0.5;
 
         const requestedRadius = msg.sphereRadius ?? 0;
@@ -840,7 +776,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
             radius,
           );
         } else {
-          thinFilterSkipped = thinFilterSkippedMessage(params, spacing, resolution);
+          thinFilterSkipped = thinFilterSkippedMessage(params, spacing);
           postMessage({
             type: 'progress',
             progress: 0.44,
