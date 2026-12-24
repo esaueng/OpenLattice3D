@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateCubeMesh } from '../geometry/mesh-analysis';
-import { formatFraction, relativeDensity, sourceSolidVolumeMm3 } from './part-statistics';
+import { relativeDensity, sourceSolidVolumeMm3 } from './part-statistics';
 
 describe('part statistics', () => {
   it('uses the procedural volume for sample shapes', () => {
@@ -20,10 +20,5 @@ describe('part statistics', () => {
     expect(relativeDensity(250, null)).toBeNull();
     expect(relativeDensity(250, 0)).toBeNull();
     expect(relativeDensity(Number.NaN, 1000)).toBeNull();
-  });
-
-  it('formats a fraction as a percent', () => {
-    expect(formatFraction(0.4583)).toBe('45.8%');
-    expect(formatFraction(0.4583, 0)).toBe('46%');
   });
 });

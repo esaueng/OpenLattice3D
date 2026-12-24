@@ -1,24 +1,19 @@
 import { useEffect } from 'react';
+import { showView } from '../components/stage/show-view';
 import { canSelectView, useStore, type ViewMode } from '../store/useStore';
 import type { LatticeGenerationControls } from './useLatticeGeneration';
 
-const VIEW_HOTKEYS: Record<string, ViewMode> = {
-  '1': 'original',
+const VIEW_HOTKEYS: Record<string, ViewMode | 'compare'> = {
+  '1': 'cross_section',
   '2': 'lattice',
-  '3': 'cross_section',
-  '4': 'xray',
-};
-
-const VIEW_LABELS: Record<ViewMode, string> = {
-  original: 'Original',
-  lattice: 'Solid',
-  cross_section: 'Cross-Section',
-  xray: 'X-Ray',
+  '3': 'xray',
+  '4': 'compare',
 };
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  if (target instanceof HTMLInputElement) return true;
+  // A slider takes arrows, Home and End, none of which are shortcuts here.
+  if (target instanceof HTMLInputElement) return target.type !== 'range';
   if (target instanceof HTMLTextAreaElement) return true;
   if (target instanceof HTMLSelectElement) return true;
   return Boolean(target.closest('[contenteditable="true"]'));
@@ -61,12 +56,10 @@ export function useWorkspaceHotkeys({ startGeneration, canGenerate }: LatticeGen
         return;
       }
 
-      const viewMode = VIEW_HOTKEYS[key];
-      if (!viewMode || !canSelectView(store, viewMode)) return;
-
+      const view = VIEW_HOTKEYS[key];
+      if (!view || !canSelectView(store)) return;
       event.preventDefault();
-      store.setViewMode(viewMode);
-      store.addLog(`View: ${VIEW_LABELS[viewMode]} (${key})`);
+      showView(view);
     };
 
     window.addEventListener('keydown', handleKeyDown);

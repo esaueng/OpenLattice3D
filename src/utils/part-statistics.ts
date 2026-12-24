@@ -25,8 +25,3 @@ export function relativeDensity(latticeVolumeMm3: number, sourceVolumeMm3: numbe
   }
   return latticeVolumeMm3 / sourceVolumeMm3;
 }
-
-/** "45.8%" from 0.458. */
-export function formatFraction(fraction: number, digits = 1): string {
-  return `${(fraction * 100).toFixed(digits)}%`;
-}

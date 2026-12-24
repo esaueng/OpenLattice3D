@@ -130,7 +130,7 @@ export function fullFieldRequirement(
   return null;
 }
 
-/** The path the generation worker will select for a model run (not the demo grid). */
+/** The path the generation worker will select for a run. */
 export function expectedGenerationPath(
   params: Pick<LatticeParams, 'thinSectionFilter' | 'variant' | 'latticeType' | 'surfaceOnly'>,
 ): GenerationPath {
@@ -148,7 +148,7 @@ export function generationSampleCount(cells: Vec3): number {
   validCellCounts(cells);
   const samples = cells.reduce((product, count) => product * (count + 1), 1);
   if (!Number.isSafeInteger(samples) || samples > MAX_GENERATION_FIELD_SAMPLES) {
-    throw new Error('Generation grid exceeds the supported memory limit; lower the export resolution.');
+    throw new Error('Generation grid exceeds the supported memory limit; choose coarser detail.');
   }
   return samples;
 }
@@ -167,14 +167,14 @@ export function assertGenerationGrid(cells: Vec3, path: GenerationPath, reason?:
   if (path === 'cpu-single') {
     throw new Error(
       `A ${largest}³ generation grid exceeds the ${limit}³ memory limit for single-worker generation`
-      + `${reason ? ` (${reason})` : ''}; lower the export resolution.`,
+      + `${reason ? ` (${reason})` : ''}; choose coarser detail.`,
     );
   }
   const triangles = conservativeGenerationTriangles(largest);
   throw new Error(
     `A ${largest}³ generation grid exceeds the ${limit}³ memory limit for tiled generation`
     + ` (up to about ${(triangles / 1e6).toFixed(1)} M triangles estimated against the`
-    + ` ${MAX_MESH_TRIANGLES.toLocaleString('en-US')} triangle budget); lower the export resolution.`,
+    + ` ${MAX_MESH_TRIANGLES.toLocaleString('en-US')} triangle budget); choose coarser detail.`,
   );
 }
 
@@ -192,6 +192,6 @@ export function assertGenerationOutputBudget(
     || positionValues + normalValues > MAX_MESH_TRIANGLES * 12
     || !Number.isSafeInteger(retainedBytes) || retainedBytes < 0
     || retainedBytes > MAX_MESH_TRIANGLES * 12 * Float32Array.BYTES_PER_ELEMENT) {
-    throw new Error(`Generated mesh exceeds the ${MAX_MESH_TRIANGLES.toLocaleString()} triangle memory limit; lower the export resolution.`);
+    throw new Error(`Generated mesh exceeds the ${MAX_MESH_TRIANGLES.toLocaleString()} triangle memory limit; choose coarser detail.`);
   }
 }

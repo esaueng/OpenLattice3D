@@ -2,6 +2,7 @@
 // the UI can tell whether the result on screen still matches the form.
 import { paramValuesEqual, type LatticeParams, type SampleShape } from '../types/project';
 import type { TriangleMesh } from '../geometry/stl-parser';
+import { shapeKeyFor } from './shape-key';
 
 export interface GenerationInputs {
   params: LatticeParams;
@@ -18,6 +19,8 @@ export interface GenerationInputs {
 export interface GenerationSnapshot {
   /** Stable string over every input that feeds generation. */
   signature: string;
+  /** The shape alone, without sampling and check settings; matches drafts and results to the form. */
+  shapeKey: string;
   params: LatticeParams;
   generationSeed: number;
   sourceKey: string;
@@ -27,21 +30,21 @@ export interface GenerationSnapshot {
 
 const PARAM_LABELS: Record<keyof LatticeParams, string> = {
   latticeType: 'lattice type',
-  variant: 'generation variant',
-  processPreset: 'process preset',
-  minFeatureSize: 'min feature size',
+  variant: 'skin',
+  processPreset: 'process',
+  minFeatureSize: 'thinnest wall allowed',
   cellSize: 'cell size',
   strutDiameter: 'strut diameter',
   wallThickness: 'wall thickness',
-  shellThickness: 'shell thickness',
-  noShell: 'shell mode',
-  surfaceOnly: 'surface-only mode',
+  shellThickness: 'skin thickness',
+  noShell: 'skin',
+  surfaceOnly: 'skin',
   surfaceDepth: 'lattice depth',
-  gradientEnabled: 'graded density',
-  gradientStrength: 'graded density strength',
-  keepInDepth: 'keep-solid depth',
+  gradientEnabled: 'gradient',
+  gradientStrength: 'gradient',
+  keepInDepth: 'solid depth',
   thinSectionFilter: 'remove features',
-  exportResolution: 'resolution',
+  exportResolution: 'detail',
   escapeHoles: 'escape holes',
   escapeHoleDiameter: 'hole diameter',
   escapeHoleCount: 'hole count',
@@ -81,6 +84,7 @@ export function buildGenerationSnapshot(inputs: GenerationInputs): GenerationSna
   });
   return {
     signature,
+    shapeKey: shapeKeyFor(inputs),
     params: { ...inputs.params },
     generationSeed: inputs.generationSeed,
     sourceKey,
@@ -105,7 +109,9 @@ export function describeSnapshotChanges(snapshot: GenerationSnapshot, inputs: Ge
   if (current.sourceKey !== snapshot.sourceKey) changes.push('model');
   for (const key of Object.keys(PARAM_LABELS) as (keyof LatticeParams)[]) {
     if (NON_GEOMETRY_PARAMS.has(key)) continue;
-    if (!paramValuesEqual(current.params[key], snapshot.params[key])) changes.push(PARAM_LABELS[key]);
+    if (!paramValuesEqual(current.params[key], snapshot.params[key]) && !changes.includes(PARAM_LABELS[key])) {
+      changes.push(PARAM_LABELS[key]);
+    }
   }
   if (current.generationSeed !== snapshot.generationSeed) changes.push('seed');
   if (current.keepOutCount !== snapshot.keepOutCount || current.keepInCount !== snapshot.keepInCount) {

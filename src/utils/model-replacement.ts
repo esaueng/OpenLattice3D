@@ -9,7 +9,7 @@ export interface ReplaceableWorkState {
   pinnedRun: unknown;
   keepOutTris: { readonly size: number };
   keepInTris: { readonly size: number };
-  demoModeActive: boolean;
+  comparing: boolean;
 }
 
 export interface WorkAtRisk {
@@ -26,7 +26,7 @@ export function workLostByReplacingModel(state: ReplaceableWorkState): WorkAtRis
     result: Boolean(state.resultMesh),
     paintedFaces: state.keepOutTris.size + state.keepInTris.size,
     pinnedRun: Boolean(state.pinnedRun),
-    comparison: state.demoModeActive,
+    comparison: state.comparing,
   };
   return risk.result || risk.paintedFaces > 0 || risk.pinnedRun || risk.comparison ? risk : null;
 }

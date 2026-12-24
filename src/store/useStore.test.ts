@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { analyzeMesh, generateCubeMesh } from '../geometry/mesh-analysis';
 import { DEFAULT_PARAMS, type ValidationResult } from '../types/project';
-import { buildPersistedAppState, hydrateFromSnapshot, useStore } from './useStore';
+import { buildPersistedAppState, canSelectView, hydrateFromSnapshot, switchLatticeType, useStore } from './useStore';
 import { buildGenerationSnapshot } from './generation-snapshot';
 import { computeStaleness, selectGenerationInputs } from './useResultStaleness';
 
@@ -45,19 +45,19 @@ describe('persistence hydration', () => {
     expect(hydrated.logs).toEqual([]);
     expect(hydrated.params?.exportResolution).toBe(DEFAULT_PARAMS.exportResolution);
     expect(hydrated.generationSeed).toBe(0);
-    expect(hydrated.viewerBackground).toBe('#000000');
+    expect(hydrated.viewerBackground).toBe('#dfe4e8');
   });
 
-  it('persists the build-plate grid preference, defaulting it on for older snapshots', () => {
-    const base = { version: 3, savedAt: Date.now(), params: { ...DEFAULT_PARAMS } };
+  it('persists the build-plate grid preference, off unless it was turned on', () => {
+    const base = { version: 4, savedAt: Date.now(), params: { ...DEFAULT_PARAMS } };
     type Snapshot = Parameters<typeof hydrateFromSnapshot>[0];
-    expect(hydrateFromSnapshot(base as unknown as Snapshot).showBuildPlateGrid).toBe(true);
-    expect(hydrateFromSnapshot({ ...base, showBuildPlateGrid: false } as unknown as Snapshot).showBuildPlateGrid).toBe(false);
-    expect(hydrateFromSnapshot({ ...base, showBuildPlateGrid: 'no' } as unknown as Snapshot).showBuildPlateGrid).toBe(true);
+    expect(hydrateFromSnapshot(base as unknown as Snapshot).showBuildPlateGrid).toBe(false);
+    expect(hydrateFromSnapshot({ ...base, showBuildPlateGrid: true } as unknown as Snapshot).showBuildPlateGrid).toBe(true);
+    expect(hydrateFromSnapshot({ ...base, showBuildPlateGrid: 'yes' } as unknown as Snapshot).showBuildPlateGrid).toBe(false);
 
     const previous = useStore.getState().showBuildPlateGrid;
-    useStore.getState().setShowBuildPlateGrid(false);
-    expect(buildPersistedAppState(useStore.getState()).showBuildPlateGrid).toBe(false);
+    useStore.getState().setShowBuildPlateGrid(true);
+    expect(buildPersistedAppState(useStore.getState()).showBuildPlateGrid).toBe(true);
     useStore.getState().setShowBuildPlateGrid(previous);
   });
 
@@ -81,17 +81,54 @@ describe('persistence hydration', () => {
     expect(invalid.params?.cellScale).toEqual([1, 1, 1]);
   });
 
-  it('never restores a result-only view mode, which would show an empty canvas', () => {
-    const hydrated = hydrateFromSnapshot({
-      version: 3,
+  describe('view settings', () => {
+    type Snapshot = Parameters<typeof hydrateFromSnapshot>[0];
+    const saved = {
       savedAt: Date.now(),
-      params: { ...DEFAULT_PARAMS },
+      params: { ...DEFAULT_PARAMS, cellSize: 6 },
       sampleShape: 'sphere',
       sphereMode: true,
+      sphereRadius: 25,
       viewMode: 'xray',
-    } as unknown as Parameters<typeof hydrateFromSnapshot>[0]);
-    expect(hydrated.resultMesh).toBeNull();
-    expect(hydrated.viewMode).toBe('original');
+      clipPlane: { axis: 'x', position: 0.2, flipped: true },
+      showBuildPlateGrid: true,
+      viewerBackground: '#112233',
+      viewerCameraState: { position: [100, 0, 0], target: [0, 0, 0], up: [0, 0, 1], zoom: 1, savedAt: 1 },
+    };
+
+    it('come back as they were left', () => {
+      const restored = hydrateFromSnapshot({ version: 4, ...saved } as unknown as Snapshot);
+      expect(restored).toMatchObject({
+        viewMode: 'xray', clipPlane: saved.clipPlane, showBuildPlateGrid: true, viewerBackground: '#112233',
+      });
+      expect(restored.viewerCameraState?.position).toEqual([100, 0, 0]);
+    });
+
+    it('from the dark, tabbed layout start over, except for a chosen backdrop', () => {
+      const restored = hydrateFromSnapshot({ version: 3, ...saved } as unknown as Snapshot);
+      expect(restored).toMatchObject({
+        viewMode: 'cross_section',
+        clipPlane: { axis: 'y', position: 0.5, flipped: false },
+        showBuildPlateGrid: false,
+        viewerBackground: '#112233',
+        viewerCameraState: null,
+      });
+      // The part and its settings are not view settings.
+      expect(restored).toMatchObject({ sampleShape: 'sphere', sphereMode: true });
+      expect(restored.params?.cellSize).toBe(6);
+
+      const black = hydrateFromSnapshot({ version: 3, ...saved, viewerBackground: '#000000' } as unknown as Snapshot);
+      expect(black.viewerBackground).toBe('#dfe4e8');
+    });
+
+    it('fall back one by one when they are damaged', () => {
+      const restored = hydrateFromSnapshot({
+        version: 4, ...saved, viewMode: 'original', clipPlane: { axis: 'w', position: Number.NaN, flipped: 1 },
+      } as unknown as Snapshot);
+      expect(restored.viewMode).toBe('cross_section');
+      expect(restored.clipPlane?.axis).toBe('y');
+      expect(restored.viewerBackground).toBe('#112233');
+    });
   });
 });
 
@@ -143,7 +180,7 @@ describe('result record', () => {
     expect(staleness().changes).toEqual(['wall thickness', 'seed']);
   });
 
-  it('starts a new result without a verdict and legalises the view when cleared', () => {
+  it('starts a new result without a verdict and keeps the view when it is cleared', () => {
     generateSphere();
     useStore.getState().setViewMode('xray');
     useStore.getState().setResultMesh(generateCubeMesh(12), null);
@@ -152,26 +189,15 @@ describe('result record', () => {
 
     useStore.getState().setResultMesh(null);
     expect(useStore.getState().resultSnapshot).toBeNull();
-    expect(useStore.getState().viewMode).toBe('original');
+    expect(useStore.getState().viewMode).toBe('xray');
   });
 
-  it('carries the record through a multiview round trip', () => {
+  it('survives a look at the comparison', () => {
     generateSphere();
-    const snapshot = useStore.getState().resultSnapshot;
-    useStore.getState().startDemoRun();
-    expect(useStore.getState().resultSnapshot).toBeNull();
-    useStore.getState().setDemoModeActive(false);
-    expect(useStore.getState().resultSnapshot).toBe(snapshot);
-    expect(useStore.getState().validation).not.toBeNull();
-  });
-
-  it('mirrors the multiview queue and resets it on exit', () => {
-    useStore.getState().setSampleShape('cube');
-    useStore.getState().startDemoRun();
-    useStore.getState().setDemoQueue({ done: 3, running: 1, total: 12 });
-    expect(useStore.getState().demoQueue).toEqual({ done: 3, running: 1, total: 12 });
-    useStore.getState().setDemoModeActive(false);
-    expect(useStore.getState().demoQueue).toEqual({ done: 0, running: 0, total: 0 });
+    const { resultSnapshot, resultMesh, validation } = useStore.getState();
+    useStore.getState().setComparing(true);
+    useStore.getState().setComparing(false);
+    expect(useStore.getState()).toMatchObject({ resultSnapshot, resultMesh, validation });
   });
 });
 
@@ -330,96 +356,43 @@ describe('workspace transitions', () => {
     useStore.getState().resetProject();
   });
 
-  it('opens a newly selected sample in a clean original-model view', () => {
+  it('shows a newly selected sample in the view that was chosen, and nothing left of the last part', () => {
+    useStore.getState().setSampleShape('cube');
+    useStore.getState().setResultMesh(generateCubeMesh(10));
     useStore.getState().setViewMode('xray');
     useStore.getState().setSelectionMode('keep_in');
-    useStore.getState().setDemoModeActive(true);
+    useStore.getState().setComparing(true);
 
     useStore.getState().setSampleShape('cylinder');
 
     const state = useStore.getState();
-    expect(state.viewMode).toBe('original');
+    expect(state.viewMode).toBe('xray');
     expect(state.selectionMode).toBe('none');
-    expect(state.demoModeActive).toBe(false);
+    expect(state.comparing).toBe(false);
     expect(state.resultMesh).toBeNull();
   });
 
-  it('opens an imported mesh in a clean original-model view', () => {
+  it('does the same for an imported mesh, and cuts it across its shorter side', () => {
     const mesh = generateCubeMesh(10);
+    // 10 × 40 × 10 mm.
+    for (let i = 1; i < mesh.positions.length; i += 3) mesh.positions[i] *= 4;
     useStore.getState().setViewMode('lattice');
     useStore.getState().setSelectionMode('keep_out');
-    useStore.getState().setDemoModeActive(true);
+    useStore.getState().setComparing(true);
 
-    useStore.getState().setOriginalMesh(mesh, analyzeMesh(mesh), 'cube.stl');
+    useStore.getState().setOriginalMesh(mesh, analyzeMesh(mesh), 'bar.stl');
 
     const state = useStore.getState();
-    expect(state.viewMode).toBe('original');
+    expect(state.viewMode).toBe('lattice');
     expect(state.selectionMode).toBe('none');
-    expect(state.demoModeActive).toBe(false);
+    expect(state.comparing).toBe(false);
+    expect(state.clipPlane).toEqual({ axis: 'x', position: 0.5, flipped: false });
   });
 
-  it('returns to the source model when multiview closes', () => {
-    useStore.getState().setSampleShape('cube');
-    useStore.getState().startDemoRun();
-    expect(useStore.getState().viewMode).toBe('cross_section');
-
-    useStore.getState().setDemoModeActive(false);
-
-    expect(useStore.getState().viewMode).toBe('original');
-  });
-
-  it('parks a finished run while multiview is open and restores it on exit', () => {
-    const mesh = generateCubeMesh(10);
+  it('has views to choose from once there is a part', () => {
+    expect(canSelectView(useStore.getState())).toBe(false);
     useStore.getState().setSampleShape('sphere');
-    useStore.getState().setResultMesh(mesh);
-    const generated = useStore.getState().resultMesh;
-    expect(generated).not.toBeNull();
-
-    useStore.getState().startDemoRun();
-    expect(useStore.getState().resultMesh).toBeNull();
-
-    useStore.getState().setDemoModeActive(false);
-
-    expect(useStore.getState().resultMesh).toBe(generated);
-    expect(useStore.getState().demoSuspended).toBeNull();
-  });
-
-  it('does not resurrect a parked run that belonged to a previous model', () => {
-    const mesh = generateCubeMesh(10);
-    useStore.getState().setSampleShape('sphere');
-    useStore.getState().setResultMesh(mesh);
-    useStore.getState().startDemoRun();
-
-    // Switching model while multiview is open must invalidate the parked run.
-    useStore.getState().setSampleShape('cube');
-    useStore.getState().setDemoModeActive(false);
-
-    expect(useStore.getState().resultMesh).toBeNull();
-    expect(useStore.getState().demoSuspended).toBeNull();
-  });
-
-  it('lets a run that finishes during multiview outrank the parked one', () => {
-    const parked = generateCubeMesh(10);
-    const fresh = generateCubeMesh(20);
-    useStore.getState().setSampleShape('sphere');
-    useStore.getState().setResultMesh(parked);
-    useStore.getState().startDemoRun();
-
-    useStore.getState().setResultMesh(fresh);
-    useStore.getState().setDemoModeActive(false);
-
-    expect(useStore.getState().resultMesh?.triCount).toBe(fresh.triCount);
-  });
-
-  it('refuses a viewer mode the current state cannot show', () => {
-    useStore.getState().setSampleShape('sphere');
-
-    useStore.getState().setViewMode('xray');
-    expect(useStore.getState().viewMode).toBe('original');
-
-    useStore.getState().setResultMesh(generateCubeMesh(10));
-    useStore.getState().setViewMode('xray');
-    expect(useStore.getState().viewMode).toBe('xray');
+    expect(canSelectView(useStore.getState())).toBe(true);
   });
 
   it('clears a stale persisted camera when the viewport is reset', () => {
@@ -440,7 +413,7 @@ describe('workspace transitions', () => {
 
   it('normalizes programmatic viewer background updates to local colors', () => {
     useStore.getState().setViewerBackground('url(https://attacker.example/pixel)');
-    expect(useStore.getState().viewerBackground).toBe('#000000');
+    expect(useStore.getState().viewerBackground).toBe('#dfe4e8');
 
     useStore.getState().setViewerBackground('#A1b2C3');
     expect(useStore.getState().viewerBackground).toBe('#a1b2c3');
@@ -477,8 +450,8 @@ describe('completed result staleness', () => {
     ['lattice rotation', () => useStore.getState().updateParams({ latticeRotationDeg: [0, 0, 45] }), 'lattice rotation'],
     ['cell stretch', () => useStore.getState().updateParams({ cellScale: [1, 1, 2] }), 'cell stretch'],
     ['lattice type', () => useStore.getState().setLatticeType('bcc'), 'lattice type'],
-    ['process preset', () => useStore.getState().setProcessPreset('SLA_DLP'), 'process preset'],
-    ['variant', () => useStore.getState().setVariant('implicit_conformal'), 'generation variant'],
+    ['process preset', () => useStore.getState().setProcessPreset('SLA_DLP'), 'process'],
+    ['variant', () => useStore.getState().setVariant('implicit_conformal'), 'skin'],
     ['seed', () => useStore.getState().reseedGeneration(), 'seed'],
     ['face constraints', () => useStore.getState().toggleKeepIn(1), 'painted faces'],
   ] as const;
@@ -492,16 +465,6 @@ describe('completed result staleness', () => {
     expect(state.viewMode).toBe('xray');
     expect(staleness().stale).toBe(true);
     expect(staleness().changes).toContain(change);
-  });
-
-  it.each(edits)('restores a parked multiview result as out of date after %s changes', (_name, edit) => {
-    useStore.getState().startDemoRun();
-    edit();
-    useStore.getState().setDemoModeActive(false);
-    expect(useStore.getState().resultMesh).toBe(mesh);
-    expect(useStore.getState().validation).toBe(validation);
-    expect(useStore.getState().demoSuspended).toBeNull();
-    expect(staleness().stale).toBe(true);
   });
 
   it('stays current for unchanged inputs and display-only edits', () => {
@@ -518,7 +481,6 @@ describe('completed result staleness', () => {
     useStore.getState().setSampleShape('torus');
     expect(useStore.getState().resultMesh).toBeNull();
     expect(useStore.getState().resultSnapshot).toBeNull();
-    expect(useStore.getState().viewMode).toBe('original');
   });
 });
 
@@ -562,16 +524,22 @@ describe('parameter continuity across model and type changes', () => {
     expect(useStore.getState().params.surfaceOnly).toBe(false);
   });
 
-  it('applies a multiview edit to every tile', () => {
-    useStore.getState().setSampleShape('cube');
-    useStore.getState().startDemoRun();
-    useStore.getState().updateParams({ cellSize: 11 });
-    const byType = useStore.getState().demoParamsByType;
-    expect(byType.gyroid?.cellSize).toBe(11);
-    expect(byType.bcc?.cellSize).toBe(11);
-    expect(byType.hexagon?.cellSize).toBe(11);
-    expect(byType.hexagon?.surfaceOnly).toBe(true);
-    expect(byType.hexagon?.latticeType).toBe('hexagon');
+  it('gives back the usual defaults when what a polygon type replaced is no longer known', () => {
+    // After a reload the backup is gone, but the band settings are still in the parameters.
+    const { params } = switchLatticeType({ params: DEFAULT_PARAMS, polygonOverrideBackup: null }, 'hexagon');
+    const { params: after, polygonOverrideBackup } = switchLatticeType({ params, polygonOverrideBackup: null }, 'gyroid');
+    expect(after).toEqual({ ...DEFAULT_PARAMS, latticeType: 'gyroid' });
+    expect(polygonOverrideBackup).toBeNull();
+  });
+
+  it('works out the settings for another lattice without changing the current ones', () => {
+    const params = { ...DEFAULT_PARAMS, cellSize: 11 };
+    const before = structuredClone(params);
+    expect(switchLatticeType({ params, polygonOverrideBackup: null }, 'bcc').params).toEqual({ ...params, latticeType: 'bcc' });
+    expect(switchLatticeType({ params, polygonOverrideBackup: null }, 'triangle').params)
+      .toMatchObject({ latticeType: 'triangle', surfaceOnly: true, cellSize: 5 });
+    expect(switchLatticeType({ params, polygonOverrideBackup: null }, params.latticeType).params).toBe(params);
+    expect(params).toEqual(before);
   });
 });
 
@@ -591,7 +559,6 @@ describe('imported mesh fixes', () => {
     expect(state.meshInfo?.volumeMm3).toBeCloseTo(25.4 ** 3, 1);
     expect(state.keepOutTris.has(2)).toBe(true);
     expect(state.resultMesh).toBeNull();
-    expect(state.viewMode).toBe('original');
   });
 
   it('closes boundary loops and reports the edge counts', () => {

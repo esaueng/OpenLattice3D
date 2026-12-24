@@ -18,25 +18,25 @@ describe('summarizeValidation', () => {
   it('reports no result before anything is generated', () => {
     const s = summarizeValidation(null, false, false);
     expect(s.tone).toBe('idle');
-    expect(s.label).toBe('Checks: no result yet');
+    expect(s.label).toBe('No lattice yet');
   });
 
   it('reports a run in progress ahead of any stale verdict', () => {
     const s = summarizeValidation(makeValidation(), true, true);
     expect(s.tone).toBe('running');
-    expect(s.label).toBe('Checks: running');
+    expect(s.label).toBe('Generating');
   });
 
   it('distinguishes a result that was never validated from one that passed', () => {
     const s = summarizeValidation(null, true, false);
     expect(s.tone).toBe('unvalidated');
-    expect(s.label).toBe('Checks: not validated');
+    expect(s.label).toBe('Not checked');
   });
 
   it('reports a clean pass', () => {
     const s = summarizeValidation(makeValidation(), true, false);
     expect(s.tone).toBe('pass');
-    expect(s.label).toBe('Checks: all 4 passed');
+    expect(s.label).toBe('All checks passed');
     expect(s.failedCount).toBe(0);
   });
 
@@ -44,7 +44,7 @@ describe('summarizeValidation', () => {
     const v = { ...makeValidation(), warnings: ['1 enclosed void network and no escape holes: trapped powder/resin likely'] };
     const s = summarizeValidation(v, true, false);
     expect(s.tone).toBe('warn');
-    expect(s.label).toBe('Checks: passed, 1 warning');
+    expect(s.label).toBe('Passed with warnings');
     expect(s.warningCount).toBe(1);
     expect(s.failedCount).toBe(0);
   });
@@ -73,7 +73,7 @@ describe('summarizeValidation', () => {
       false,
     );
     expect(s.tone).toBe('fail');
-    expect(s.label).toBe('Checks: 3 of 4 failed');
+    expect(s.label).toBe('3 of 4 checks failed');
     expect(s.failedCount).toBe(3);
     expect(s.failedLabels).toEqual(['min thickness', 'manifold/watertight', 'connectivity']);
     expect(s.detail).toContain('may not be printable');
@@ -82,7 +82,7 @@ describe('summarizeValidation', () => {
   it('reports an out-of-date result ahead of its previous verdict', () => {
     const s = summarizeValidation(makeValidation({ connected: false }), true, false, true);
     expect(s.tone).toBe('stale');
-    expect(s.label).toBe('Checks: out of date');
+    expect(s.label).toBe('Checks are out of date');
     expect(s.detail).toContain('exports still use the previous result');
     expect(s.detail).toContain('failed 1 of 4 checks (connectivity)');
     expect(s.failedCount).toBe(1);
@@ -99,6 +99,6 @@ describe('summarizeValidation', () => {
   it('reports validation progress once the mesh has landed', () => {
     const s = summarizeValidation(null, true, false, false, 0.4);
     expect(s.tone).toBe('running');
-    expect(s.label).toBe('Checks: validating 40%');
+    expect(s.label).toBe('Checking, 40%');
   });
 });

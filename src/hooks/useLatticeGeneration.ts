@@ -62,7 +62,7 @@ function buildValidationTransferList(msg: ValidationWorkerMessage): Transferable
 /** Lets the page draw a newly opened model before the workers start. */
 const WARM_UP_DELAY_MS = 50;
 
-function createGenerationWorker(): GenerationWorkerLike {
+export function createGenerationWorker(): GenerationWorkerLike {
   return new Worker(
     new URL('../workers/lattice-worker.ts', import.meta.url),
     { type: 'module' },
@@ -75,9 +75,10 @@ export type LatticeGenerationControls = {
   canGenerate: () => boolean;
 };
 
-export function useLatticeGeneration(): LatticeGenerationControls {
+/** Pass an engine to share its worker with live drafts; see useLiveDraft. */
+export function useLatticeGeneration(sharedEngine?: GenerationEngine): LatticeGenerationControls {
   const [workerController] = useState(() => new GenerationWorkerController());
-  const [engine] = useState(() => new GenerationEngine(createGenerationWorker));
+  const [engine] = useState(() => sharedEngine ?? new GenerationEngine(createGenerationWorker));
   const generationRunRef = useRef(0);
   const validationWorkerRef = useRef<Worker | null>(null);
   const modelSubscriptionRef = useRef<(() => void) | null>(null);
@@ -98,7 +99,7 @@ export function useLatticeGeneration(): LatticeGenerationControls {
 
   const canGenerate = useCallback(() => {
     const store = useStore.getState();
-    return !store.generating && !store.demoModeActive && Boolean(store.originalMesh || store.sphereMode);
+    return !store.generating && !store.comparing && Boolean(store.originalMesh || store.sphereMode);
   }, []);
 
   const notifyGenerationComplete = useCallback(async (triCount: number, elapsedMs: number) => {
@@ -132,7 +133,6 @@ export function useLatticeGeneration(): LatticeGenerationControls {
     // statusbar) until the new mesh lands, so a cancelled run loses nothing.
     // Parameter, seed and mask edits made mid-run also keep it: the new mesh
     // lands with its own snapshot and simply reads as out of date.
-    store.setDemoModeActive(false);
 
     const runId = generationRunRef.current;
 
@@ -144,7 +144,6 @@ export function useLatticeGeneration(): LatticeGenerationControls {
         const message = `Could not create generation worker${detail}`;
         store.addLog(message, 'error');
         store.setGenerating(false);
-        store.setDemoModeActive(false);
         store.setProgress(0, 'Generation failed');
         store.setGenerationError(message);
         trackUsage('generation_failed');
@@ -172,7 +171,7 @@ export function useLatticeGeneration(): LatticeGenerationControls {
     const voxelSize = maxSpan / resolution;
     if (isSheetType(store.params.latticeType) && store.params.wallThickness < voxelSize * 2) {
       store.addLog(
-        `Requested ${store.params.wallThickness.toFixed(2)}mm wall is under two ${(voxelSize).toFixed(2)}mm sampling voxels; increase export resolution for reliable thickness.`,
+        `The ${store.params.wallThickness.toFixed(2)} mm wall is too thin for ${voxelSize.toFixed(2)} mm detail and may break up.`,
         'warn',
       );
     }
@@ -352,7 +351,6 @@ export function useLatticeGeneration(): LatticeGenerationControls {
         current.setGenerating(false);
         current.setProgress(1, 'Complete');
         current.setGenerationError(null);
-        current.setDemoModeActive(false);
         current.addLog(`Generation complete (${resp.backend || 'cpu-single'}): ${resp.triCount} triangles`);
         try {
           startValidation(resp);
@@ -374,7 +372,6 @@ export function useLatticeGeneration(): LatticeGenerationControls {
         const current = useStore.getState();
         current.addLog(message, 'error');
         current.setGenerating(false);
-        current.setDemoModeActive(false);
         current.setProgress(0, 'Generation failed');
         current.setGenerationError(message);
         trackUsage('generation_failed');
@@ -428,7 +425,6 @@ export function useLatticeGeneration(): LatticeGenerationControls {
     stopRun();
     const store = useStore.getState();
     store.setGenerating(false);
-    store.setDemoModeActive(false);
     store.setProgress(0, 'Cancelled');
     store.setGenerationError(null);
     store.addLog('Generation cancelled', 'warn');

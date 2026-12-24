@@ -389,10 +389,17 @@ describe('a generation worker that crashes', () => {
 });
 
 describe('completed generation view', () => {
-  it('shows the first result in a result view', () => {
+  it('shows the first result cut open', () => {
     controls.startGeneration();
     finishGeneration();
-    expect(useStore.getState().viewMode).toBe('xray');
+    expect(useStore.getState().viewMode).toBe('cross_section');
+  });
+
+  it('does not start behind the comparison, which would hide the run', () => {
+    useStore.getState().setComparing(true);
+    expect(controls.canGenerate()).toBe(false);
+    useStore.getState().setComparing(false);
+    expect(controls.canGenerate()).toBe(true);
   });
 
   it.each<ViewMode>(['lattice', 'cross_section', 'xray'])('preserves %s when regenerating', (mode) => {

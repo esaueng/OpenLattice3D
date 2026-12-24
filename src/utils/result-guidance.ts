@@ -1,17 +1,15 @@
 // What to do about a result: which validation warnings deserve attention and
 // the next step for each failing check. Pure so the advice is unit-tested; the
-// Results panel only renders it and wires the actions to the store.
+// panel only renders it and wires the actions to the store.
 import { shouldApplyEscapeHoles } from '../geometry/escape-holes';
-import type { WorkflowStep } from '../store/useStore';
 import type { LatticeParams, ValidationResult, ValidationWarningCode } from '../types/project';
 import type { ModelExtents } from './model-summary';
-import { MAX_RESOLUTION_LEVEL, minimumResolutionForFeature, resolvedFeature } from './preflight';
+import { detailMm, formatDetail, MAX_RESOLUTION_LEVEL, minimumResolutionForFeature, resolvedFeature } from './preflight';
 
 /** A jump to the control that fixes something, optionally applying a parameter change first. */
 export interface GuidanceAction {
   label: string;
-  step: WorkflowStep;
-  /** Element id of the control to reveal and focus on that step. */
+  /** Element id of the control to reveal and focus. */
   controlId?: string;
   params?: Partial<LatticeParams>;
 }
@@ -35,11 +33,19 @@ export interface ResultNote {
   action?: GuidanceAction;
 }
 
-export const ESCAPE_HOLES_ACTION: GuidanceAction = {
-  label: 'Set up escape holes',
-  step: 'shell',
+const ADD_ESCAPE_HOLES: GuidanceAction = {
+  label: 'Add escape holes',
   controlId: 'escape-holes',
+  params: { escapeHoles: true },
 };
+
+/** What to do about sealed voids; nothing where holes would have no skin to go through. */
+export function escapeHolesAction(params?: LatticeParams): GuidanceAction | undefined {
+  if (!params) return ADD_ESCAPE_HOLES;
+  if (shouldApplyEscapeHoles(params)) return { label: 'Adjust escape holes', controlId: 'escape-hole-diameter' };
+  const possible = shouldApplyEscapeHoles({ ...params, escapeHoles: true, escapeHolePlacement: 'auto', escapeHoleCount: 1 });
+  return possible ? ADD_ESCAPE_HOLES : undefined;
+}
 
 type WarningClass = Pick<ResultNote, 'kind' | 'actionable'>;
 
@@ -102,19 +108,21 @@ export function suggestedResolution(runParams: LatticeParams, extents: ModelExte
   return Math.min(MAX_RESOLUTION_LEVEL, Math.max(runParams.exportResolution + 1, resolving));
 }
 
-function raiseResolutionAction(level: number | null, currentParams: LatticeParams): GuidanceAction | undefined {
+function finerDetailAction(level: number | null, { currentParams, extents }: GuidanceContext): GuidanceAction | undefined {
   if (level === null) return undefined;
-  if (currentParams.exportResolution >= level) {
-    return { label: 'Go to Generate', step: 'generate', controlId: 'export-resolution' };
-  }
-  return { label: `Raise resolution to ${level}`, step: 'generate', controlId: 'export-resolution', params: { exportResolution: level } };
+  if (currentParams.exportResolution >= level) return { label: 'Show detail', controlId: 'export-resolution' };
+  return {
+    label: `Set detail to ${formatDetail(detailMm(level, currentParams, extents))}`,
+    controlId: 'export-resolution',
+    params: { exportResolution: level },
+  };
 }
 
 function thickenAction(runParams: LatticeParams): GuidanceAction {
   const { label } = resolvedFeature(runParams);
   return label === 'Wall thickness'
-    ? { label: 'Thicken walls', step: 'lattice', controlId: 'wall-thickness' }
-    : { label: 'Thicken struts', step: 'lattice', controlId: 'strut-diameter' };
+    ? { label: 'Thicken walls', controlId: 'wall-thickness' }
+    : { label: 'Thicken struts', controlId: 'strut-diameter' };
 }
 
 export interface GuidanceContext {
@@ -129,13 +137,9 @@ export function resultNotes(validation: ValidationResult, context?: GuidanceCont
   return codedWarnings(validation).map(({ code, message }) => {
     const { kind, actionable } = classifyWarning(code);
     let action: GuidanceAction | undefined;
-    if (kind === 'trapped-voids') {
-      action = context && shouldApplyEscapeHoles(context.runParams)
-        ? { ...ESCAPE_HOLES_ACTION, label: 'Adjust escape holes' }
-        : ESCAPE_HOLES_ACTION;
-    }
+    if (kind === 'trapped-voids') action = escapeHolesAction(context?.runParams);
     if ((kind === 'thin-filter-skipped' || kind === 'rounded-edges') && context) {
-      action = raiseResolutionAction(suggestedResolution(context.runParams, context.extents), context.currentParams);
+      action = finerDetailAction(suggestedResolution(context.runParams, context.extents), context);
     }
     return { kind, ...(code ? { code } : {}), message, actionable, action };
   });
@@ -155,9 +159,9 @@ export interface CheckSuggestion {
 
 /** A short next step for a failing check, or null when it passed. */
 export function checkSuggestion(check: CheckId, validation: ValidationResult, context: GuidanceContext): CheckSuggestion | null {
-  const { runParams, currentParams, extents } = context;
+  const { runParams, extents } = context;
   const nextLevel = suggestedResolution(runParams, extents);
-  const raise = raiseResolutionAction(nextLevel, currentParams);
+  const finer = finerDetailAction(nextLevel, context);
   const feature = resolvedFeature(runParams);
   const featureNoun = feature.label === 'Wall thickness' ? 'walls' : 'struts';
 
@@ -165,48 +169,48 @@ export function checkSuggestion(check: CheckId, validation: ValidationResult, co
     case 'outerDeviation': {
       if (validation.outerDeviation.passed) return null;
       if (validation.outerDeviation.sampled === 0) {
-        return { text: 'Deviation could not be measured. Regenerate at a higher resolution.', action: raise };
+        return { text: 'Deviation could not be measured. Generate again with finer detail.', action: finer };
       }
       const { maxShortfall, maxDeviation, tolerance } = validation.outerDeviation;
       if (maxShortfall !== undefined && maxShortfall > tolerance && maxDeviation <= tolerance) {
         const short = `The surface comes out up to ${maxShortfall.toFixed(2)} mm short of the model.`;
-        return raise
-          ? { text: `${short} Raise the resolution, or loosen the tolerance if that is acceptable.`, action: raise }
-          : { text: `${short} Already at the finest resolution; loosen the tolerance if that is acceptable.`, action: { label: 'Adjust tolerance', step: 'generate', controlId: 'tolerance' } };
+        return finer
+          ? { text: `${short} Use finer detail, or loosen the tolerance if that is acceptable.`, action: finer }
+          : { text: `${short} The detail is as fine as it goes; loosen the tolerance if that is acceptable.`, action: { label: 'Adjust tolerance', controlId: 'tolerance' } };
       }
-      return raise
-        ? { text: 'Finer voxels follow the outer surface more closely. Raise the resolution, or loosen the tolerance if this deviation is acceptable.', action: raise }
-        : { text: 'Already at the finest resolution. Loosen the tolerance if this deviation is acceptable.', action: { label: 'Adjust tolerance', step: 'generate', controlId: 'tolerance' } };
+      return finer
+        ? { text: 'Finer detail follows the outer surface more closely. Or loosen the tolerance if this deviation is acceptable.', action: finer }
+        : { text: 'The detail is as fine as it goes. Loosen the tolerance if this deviation is acceptable.', action: { label: 'Adjust tolerance', controlId: 'tolerance' } };
     }
     case 'minThickness': {
       if (validation.minThickness.passed) return null;
       if (validation.minThickness.sampled === 0) {
-        return { text: 'Thickness could not be measured. Regenerate at a higher resolution.', action: raise };
+        return { text: 'Thickness could not be measured. Generate again with finer detail.', action: finer };
       }
       const required = validation.minThickness.required;
       if (!runParams.noShell && !runParams.surfaceOnly && runParams.shellThickness < required) {
         return {
-          text: `The shell is ${runParams.shellThickness} mm, under the ${required} mm minimum. Thicken the shell.`,
-          action: { label: 'Thicken shell', step: 'shell', controlId: 'shell-thickness' },
+          text: `The skin is ${runParams.shellThickness} mm, under the ${required} mm minimum. Thicken the skin.`,
+          action: { label: 'Thicken skin', controlId: 'shell-thickness' },
         };
       }
       return {
         text: feature.sizeMm < required
           ? `${feature.label} is ${feature.sizeMm} mm, under the ${required} mm minimum. Thicken the ${featureNoun}, or lower the minimum if your process allows it.`
-          : `Some ${featureNoun} come out thinner than ${required} mm. Thicken them, or raise the resolution so they are not eroded by coarse voxels.`,
+          : `Some ${featureNoun} come out thinner than ${required} mm. Thicken them, or use finer detail so they are not eroded.`,
         action: thickenAction(runParams),
       };
     }
     case 'manifold':
       if (validation.manifold.passed) return null;
-      return raise
-        ? { text: 'Open or non-manifold edges usually come from features thinner than the sampling grid. Raise the resolution.', action: raise }
-        : { text: `Open or non-manifold edges usually come from features thinner than the sampling grid. Thicken the ${featureNoun}.`, action: thickenAction(runParams) };
+      return finer
+        ? { text: 'Open or non-manifold edges usually come from features too thin for the detail. Make it finer.', action: finer }
+        : { text: `Open or non-manifold edges usually come from features too thin for the detail. Thicken the ${featureNoun}.`, action: thickenAction(runParams) };
     case 'connectivity': {
       if (validation.disconnected.passed) return null;
-      const why = `Loose pieces form where ${featureNoun} are too thin for the grid and break apart; they fall out of the print.`;
-      return raise
-        ? { text: `${why} Raise the resolution or thicken the ${featureNoun}.`, action: raise }
+      const why = `Loose pieces form where ${featureNoun} are too thin for the detail and break apart; they fall out of the print.`;
+      return finer
+        ? { text: `${why} Use finer detail or thicken the ${featureNoun}.`, action: finer }
         : { text: `${why} Thicken the ${featureNoun}.`, action: thickenAction(runParams) };
     }
   }

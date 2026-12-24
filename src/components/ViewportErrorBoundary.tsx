@@ -23,9 +23,9 @@ export class ViewportErrorBoundary extends Component<Props, State> {
   render(): ReactNode {
     if (!this.state.failed) return this.props.children;
     return (
-      <div className="viewer-error warning" role="alert">
+      <div className="stage-message" role="alert">
         <p>The 3D view could not be drawn. Your settings and controls still work.</p>
-        <button type="button" className="btn btn-small" onClick={() => this.setState({ failed: false })}>
+        <button type="button" className="button" onClick={() => this.setState({ failed: false })}>
           Try again
         </button>
       </div>

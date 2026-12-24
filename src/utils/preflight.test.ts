@@ -12,14 +12,14 @@ describe('preflight', () => {
     expect(p.voxelMm).toBeCloseTo(58 / 120, 6);
     // The shipped defaults put two voxels across the 1.0 mm wall on the sample sphere.
     expect(p.warnings).toEqual([]);
-    expect(formatPreflight(p)).toMatch(/^120³ grid · 0\.48 mm voxels · ~634 k triangles · ~\d+s · ~\d+ MB$/);
+    expect(formatPreflight(p)).toMatch(/^About \d+ s, 634 k triangles, \d+ MB of memory$/);
   });
 
   it('offers the lowest resolution that resolves an under-resolved wall', () => {
     const coarse = buildPreflight({ ...DEFAULT_PARAMS, exportResolution: 3 }, modelExtents(null, 'sphere', 25), null);
     expect(coarse.warnings.map((w) => w.level)).toEqual(['warn']);
-    expect(coarse.warnings[0].message).toMatch(/^Wall thickness 1\.00 mm is under two 0\.60 mm voxels/);
-    expect(coarse.warnings[0].fix).toEqual({ label: 'Raise resolution to 4', params: { exportResolution: 4 } });
+    expect(coarse.warnings[0].message).toMatch(/^Wall thickness 1\.00 mm is too thin for 0\.60 mm detail/);
+    expect(coarse.warnings[0].fix).toEqual({ label: 'Set detail to 0.48 mm', params: { exportResolution: 4 } });
     const fixed = buildPreflight({ ...DEFAULT_PARAMS, ...coarse.warnings[0].fix!.params }, modelExtents(null, 'sphere', 25), null);
     expect(fixed.warnings).toEqual([]);
 
@@ -39,8 +39,8 @@ describe('preflight', () => {
     const strut = { ...DEFAULT_PARAMS, latticeType: 'bcc' as const, strutDiameter: 0.9, exportResolution: 3 };
     expect(minimumResolutionForFeature(strut, modelExtents(null, 'sphere', 25))).toBe(5);
     const p = buildPreflight({ ...DEFAULT_PARAMS, thinSectionFilter: 0.8 }, modelExtents(null, 'sphere', 25), null);
-    const removal = p.warnings.find((w) => w.message.startsWith('Thin-feature removal under 0.8 mm'));
-    expect(removal?.fix).toEqual({ label: 'Raise resolution to 6', params: { exportResolution: 6 } });
+    const removal = p.warnings.find((w) => w.message.startsWith('Removing features under 0.8 mm needs finer detail than 0.48 mm'));
+    expect(removal?.fix).toEqual({ label: 'Set detail to 0.35 mm', params: { exportResolution: 6 } });
   });
 
   it('finds the lowest level for a voxel size and rejects nonsense', () => {
@@ -56,7 +56,7 @@ describe('preflight', () => {
     const p = buildPreflight(DEFAULT_PARAMS, modelExtents(tiny, null, 25), tiny);
     const messages = p.warnings.map((w) => `${w.level}:${w.message}`);
     expect(messages.some((m) => m.startsWith('block:Cell size 8 mm is not smaller'))).toBe(true);
-    expect(messages.some((m) => m.startsWith('block:Shell thickness 1.5 mm'))).toBe(true);
+    expect(messages.some((m) => m.startsWith('block:A 1.5 mm skin on both sides'))).toBe(true);
   });
 
   it('blocks open meshes and warns about under-resolved walls', () => {
@@ -73,7 +73,7 @@ describe('preflight', () => {
     );
     expect(p.warnings[0]).toMatchObject({ level: 'block' });
     expect(p.warnings[0].message).toContain('4 boundary edges');
-    expect(p.warnings.some((w) => w.message.startsWith('Wall thickness 0.30 mm is under two'))).toBe(true);
+    expect(p.warnings.some((w) => w.message.startsWith('Wall thickness 0.30 mm is too thin for'))).toBe(true);
   });
 
   it('blocks closed but non-manifold meshes without calling them open', () => {
@@ -102,14 +102,14 @@ describe('preflight', () => {
     const p = buildPreflight({ ...DEFAULT_PARAMS, exportResolution: 12 }, modelExtents(null, 'sphere', 25), null);
     expect(p.grid).toBe(312);
     expect(p.warnings.map((w) => w.level)).toEqual(['warn']);
-    expect(p.warnings[0].message).toMatch(/^Large run: the 312³ grid is above the 264³ single-worker limit and is generated in tiles\. Expect about 4\.3 M triangles, .* roughly 0\.9 GB of memory.*5,000,000 triangles\.$/);
-    expect(formatPreflight(p)).toMatch(/^312³ grid · .* · ~4\.3 M triangles · .* · ~875 MB$/);
+    expect(p.warnings[0].message).toMatch(/^Large run: about 4\.3 M triangles and roughly 0\.9 GB of memory\..*5,000,000 triangles\.$/);
+    expect(formatPreflight(p)).toMatch(/^About .*, 4\.3 M triangles, 875 MB of memory$/);
   });
 
   it('blocks a tiled level whose estimated mesh exceeds the triangle budget', () => {
     const p = buildPreflight({ ...DEFAULT_PARAMS, exportResolution: 13 }, modelExtents(null, 'sphere', 25), null);
     expect(p.warnings[0]).toMatchObject({ level: 'block', fix: { params: { exportResolution: 12 } } });
-    expect(p.warnings[0].message).toMatch(/^Resolution 13 \(336³\) is above the 312³ limit: its mesh would likely exceed the 5,000,000 triangle memory budget\.$/);
+    expect(p.warnings[0].message).toMatch(/^0\.17 mm detail would likely exceed the limit of 5,000,000 triangles\.$/);
   });
 
   it('blocks levels above 10 when a whole-field feature forces the single-worker path', () => {
@@ -119,9 +119,9 @@ describe('preflight', () => {
     expect(p.maxResolutionLevel).toBe(10);
     expect(p.warnings[0]).toMatchObject({
       level: 'block',
-      fix: { label: 'Lower resolution to 10', params: { exportResolution: 10 } },
+      fix: { label: 'Set detail to 0.22 mm', params: { exportResolution: 10 } },
     });
-    expect(p.warnings[0].message).toMatch(/^Resolution 11 \(288³\) is above the 264³ limit because thin-feature removal needs the whole field in memory/);
+    expect(p.warnings[0].message).toMatch(/^0\.20 mm detail is finer than one piece allows, and this run cannot be split because thin-feature removal needs the whole field in memory/);
     const lowered = buildPreflight({ ...params, ...p.warnings[0].fix!.params }, modelExtents(null, 'sphere', 25), null);
     expect(lowered.warnings.some((w) => w.level === 'block')).toBe(false);
   });

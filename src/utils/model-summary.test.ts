@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeMesh, generateCubeMesh } from '../geometry/mesh-analysis';
 import {
-  cellsAcrossShortestSide,
   effectiveCellSizes,
   defaultBrushRadius,
   describeMeshCondition,
@@ -60,9 +59,6 @@ describe('model summary', () => {
     const tiny = analyzeMesh(generateCubeMesh(1));
     expect(formatDimensions(modelExtents(tiny, null, 25)!.size)).toBe('1.00 × 1.00 × 1.00 mm');
     expect(formatVolume(tiny.volumeMm3)).toBe('1.00 mm³');
-    expect(cellsAcrossShortestSide([1, 1, 1], 8)).toBeCloseTo(0.125, 6);
-    expect(cellsAcrossShortestSide([50, 50, 50], 8)).toBeCloseTo(6.25, 6);
-    expect(cellsAcrossShortestSide([50, 50, 50], 0)).toBe(0);
   });
 
   it('sizes the default brush to the part, never below half a millimetre', () => {

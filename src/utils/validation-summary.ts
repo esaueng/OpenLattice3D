@@ -6,7 +6,7 @@ export type ValidationTone = 'idle' | 'running' | 'stale' | 'unvalidated' | 'pas
 
 export interface ValidationSummary {
   tone: ValidationTone;
-  /** Compact statusbar label, e.g. "Checks: 3 of 4 failed". */
+  /** The verdict in a few words, e.g. "3 of 4 checks failed". */
   label: string;
   /** Long form, used as the title/description. */
   detail: string;
@@ -29,8 +29,8 @@ function failingChecks(validation: ValidationResult): string[] {
 }
 
 /**
- * One derivation of the manufacturability verdict, shared by the statusbar and
- * the export button so the two can never disagree.
+ * One derivation of the manufacturability verdict, shared by the checks and
+ * the export buttons so the two can never disagree.
  */
 export function summarizeValidation(
   validation: ValidationResult | null,
@@ -45,7 +45,7 @@ export function summarizeValidation(
     return {
       ...base,
       tone: 'running',
-      label: `Checks: validating ${Math.round(validationProgress * 100)}%`,
+      label: `Checking, ${Math.round(validationProgress * 100)}%`,
       detail: 'Measuring thickness, deviation and topology of the new result.',
     };
   }
@@ -54,7 +54,7 @@ export function summarizeValidation(
     return {
       ...base,
       tone: 'running',
-      label: 'Checks: running',
+      label: 'Generating',
       detail: 'Generating. Checks run when the new result lands; anything exported right now is the previous result.',
     };
   }
@@ -63,7 +63,7 @@ export function summarizeValidation(
     return {
       ...base,
       tone: 'idle',
-      label: 'Checks: no result yet',
+      label: 'No lattice yet',
       detail: 'No lattice generated yet. Generate a lattice to run the manufacturability checks.',
     };
   }
@@ -77,7 +77,7 @@ export function summarizeValidation(
         : `The previous run failed ${failedLabels.length} of ${VALIDATION_CHECK_COUNT} checks (${failedLabels.join(', ')}).`;
     return {
       tone: 'stale',
-      label: 'Checks: out of date',
+      label: 'Checks are out of date',
       detail: `Settings changed since this result was generated; exports still use the previous result. ${previous} Regenerate to refresh.`,
       failedCount: failedLabels.length,
       totalCount: VALIDATION_CHECK_COUNT,
@@ -90,7 +90,7 @@ export function summarizeValidation(
     return {
       ...base,
       tone: 'unvalidated',
-      label: 'Checks: not validated',
+      label: 'Not checked',
       detail: 'This result was never validated — the last run was cancelled or failed before the checks completed.',
     };
   }
@@ -104,7 +104,7 @@ export function summarizeValidation(
       return {
         ...base,
         tone: 'warn',
-        label: `Checks: passed, ${warnings}`,
+        label: 'Passed with warnings',
         detail: `All ${VALIDATION_CHECK_COUNT} manufacturability checks passed, with ${warnings} to review before printing.`,
         warningCount,
       };
@@ -112,14 +112,14 @@ export function summarizeValidation(
     return {
       ...base,
       tone: 'pass',
-      label: `Checks: all ${VALIDATION_CHECK_COUNT} passed`,
+      label: 'All checks passed',
       detail: `All ${VALIDATION_CHECK_COUNT} manufacturability checks passed.`,
     };
   }
 
   return {
     tone: 'fail',
-    label: `Checks: ${failedLabels.length} of ${VALIDATION_CHECK_COUNT} failed`,
+    label: `${failedLabels.length} of ${VALIDATION_CHECK_COUNT} checks failed`,
     detail: `${failedLabels.length} of ${VALIDATION_CHECK_COUNT} manufacturability checks failed (${failedLabels.join(', ')}). The exported mesh may not be printable.`,
     failedCount: failedLabels.length,
     totalCount: VALIDATION_CHECK_COUNT,
