@@ -33,7 +33,7 @@ const meshes = new Map<SampleShape, MarchingCubesResult>();
 function generated(shape: SampleShape): MarchingCubesResult {
   let mesh = meshes.get(shape);
   if (!mesh) {
-    mesh = marchingCubes(sampleShapeFields(shape, 25, SEED).latticeSdf(params), bounds(shape), 48);
+    mesh = marchingCubes(sampleShapeFields(shape, 25, SEED).latticeSdf(params), bounds(shape), 72);
     meshes.set(shape, mesh);
   }
   return mesh;
@@ -70,7 +70,31 @@ describe('procedural validation measures outer deviation for every sample shape'
     expect(validation.outerDeviation.sampled).toBeGreaterThan(0);
     expect(validation.outerDeviation.passed).toBe(true);
     expect(validation.outerDeviation.maxDeviation).toBeLessThanOrEqual(params.toleranceMm);
+    expect(validation.outerDeviation.maxShortfall).toBeLessThanOrEqual(params.toleranceMm);
     expect(validation.outerDeviation.tolerance).toBe(params.toleranceMm);
+  });
+
+  it('fails a surface that a coarse grid pulled inside the object', () => {
+    // At 48³ the torus skin is about one voxel thick and its outer face sinks.
+    const coarse = marchingCubes(sampleShapeFields('torus', 25, SEED).latticeSdf(params), bounds('torus'), 48);
+    const { outerDeviation, passed } = validateGeneratedResult(message('torus', coarse));
+    expect(outerDeviation.maxDeviation).toBeLessThanOrEqual(params.toleranceMm);
+    expect(outerDeviation.maxShortfall).toBeGreaterThan(params.toleranceMm);
+    expect(outerDeviation.passed).toBe(false);
+    expect(passed).toBe(false);
+  });
+
+  it('measures and warns about edges rounded beyond the tolerance', () => {
+    const coarse = marchingCubes(sampleShapeFields('cube', 25, SEED).latticeSdf(params), bounds('cube'), 48);
+    const { outerDeviation, warningDetails } = validateGeneratedResult(message('cube', coarse));
+    expect(outerDeviation).toMatchObject({ passed: true, maxDeviation: 0 });
+    // Marching cubes cuts the corner to a 0.75 mm chamfer: 0.75·√3·(2/3) mm short.
+    expect(outerDeviation.maxEdgeShortfall).toBeCloseTo(0.866, 2);
+    expect(warningDetails).toContainEqual({
+      code: 'rounded-edges', message: 'Sharp edges come out up to 0.87 mm short of the model (tolerance 0.2 mm)',
+    });
+    expect(validateGeneratedResult(message('cube', generated('cube'), { params: { ...params, toleranceMm: 1 } })).warningDetails
+      ?.some((warning) => warning.code === 'rounded-edges')).toBe(false);
   });
 
   it.each(SHAPES)('%s: a result poking 2x the tolerance outside the object fails', (shape) => {

@@ -132,7 +132,9 @@ function parseASCIISTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh 
   let token: { value: string; line: number } | null;
   while ((token = nextToken()) !== null) {
     const keyword = token.value.toLowerCase();
-    if (keyword === 'endsolid') break;
+    // Every `facet` has to be a complete facet, wherever it stands: a file may
+    // hold several solids, and may put them all on one line. A solid therefore
+    // cannot have the separate word "facet" in its name.
     if (keyword !== 'facet') continue;
 
     // The position/normal arrays grow per facet, so enforce the triangle

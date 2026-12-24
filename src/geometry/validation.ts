@@ -1,15 +1,19 @@
 // Validation: check deviation, thickness, manifoldness, disconnected pieces
 import type { Vec3 } from './vec3';
 import type { MeshBVH } from './bvh';
-import type { LatticeParams, ValidationResult, ValidationWarning, ValidationWarningCode } from '../types/project';
+import type { BoundingBox, LatticeParams, ValidationResult, ValidationWarning, ValidationWarningCode } from '../types/project';
 import type { MarchingCubesResult } from './marching-cubes';
 import { buildEdgeTopology, countEdgeDefects, findConnectedComponents } from './mesh-topology';
-import { sphereSdf } from './sample-shapes';
+import { escapeHolesSdf, resolveEscapeHoleCenters, shouldApplyEscapeHoles } from './escape-holes';
+import { effectiveVariant, isPerforatedBand, perforationGeometry } from './perforation';
+import { sampleShapeBounds, sphereSdf, type ObjectSdf } from './sample-shapes';
 import {
   checkAnalyticOuterDeviation,
   OUTER_DEVIATION_SAMPLE_COUNT,
+  withShortfall,
   type OuterDeviationMeasurement,
 } from './shape-deviation';
+import { measureSurfaceShortfall } from './surface-shortfall';
 
 /** Signed volume enclosed by a set of triangles (divergence theorem). */
 function signedVolumeOf(positions: Float32Array, triangles: number[]): number {
@@ -119,9 +123,20 @@ export function unmeasuredWarnings(
   return warnings;
 }
 
+/** Rounded sharp edges, shared by both validation paths. */
+export function deviationWarnings(outerDeviation: { maxEdgeShortfall?: number }, tolerance: number): ValidationWarning[] {
+  const rounded = outerDeviation.maxEdgeShortfall ?? 0;
+  return rounded > tolerance
+    ? [validationWarning(
+      'rounded-edges',
+      `Sharp edges come out up to ${rounded.toFixed(2)} mm short of the model (tolerance ${tolerance} mm)`,
+    )]
+    : [];
+}
+
 /** Process-specific warnings, shared by both validation paths. */
 export function processWarnings(params: LatticeParams): ValidationWarning[] {
-  return params.processPreset === 'FDM' && params.variant === 'implicit_conformal'
+  return params.processPreset === 'FDM' && effectiveVariant(params) === 'implicit_conformal'
     ? [validationWarning('fdm-open-lattice', FDM_OPEN_LATTICE_WARNING)]
     : [];
 }
@@ -209,6 +224,54 @@ export const MAX_THIN_POINTS = 400;
 // A malformed/non-closing field or very large model must not make a ray
 // unbounded. Exhausting this budget is unmeasured, never an invented thickness.
 const MAX_THICKNESS_MARCH_STEPS = 4096;
+// Smallest cosine between a ray and the surface normal where it leaves the
+// material. A ray that leaves within about 12 degrees of parallel to the far
+// surface has clipped a near-square corner, and the short chord there is not a
+// wall thickness. Anything sharper, down to the tip of a wide cone, really is
+// thin and still counts.
+const MIN_EXIT_ALIGNMENT = 0.2;
+// A hole through a curved face sharpens one side of its rim to as little as 60
+// degrees. Those rims come with the hole, so a chord between the wall of a hole
+// and a face that follows the object gets more room.
+const MIN_RIM_EXIT_ALIGNMENT = 0.5;
+// Cosine between the normals of the field and of the object above which a
+// surface point lies on a face that follows the object.
+const FOLLOWING_FACE_ALIGNMENT = 0.95;
+
+/** Holes a design cuts through the faces of its object on purpose. */
+export interface PerforatedFaces {
+  object: ObjectSdf;
+  /** Whether a point on the finished surface lies on the wall of a hole, within a tolerance in mm. */
+  onHoleWall: (point: Vec3, tolerance: number) => boolean;
+}
+
+/** The holes these parameters cut through the object's faces, or null when they cut none. */
+export function perforatedFaces(
+  object: ObjectSdf | null,
+  objectBounds: BoundingBox | null,
+  params: LatticeParams,
+): PerforatedFaces | null {
+  if (!object) return null;
+  if (isPerforatedBand(params)) {
+    // The band has one face on the object and one at its full depth; holes make up all other walls.
+    const { bandDepth } = perforationGeometry(params);
+    return {
+      object,
+      onHoleWall: ([x, y, z], tolerance) => {
+        const distance = object(x, y, z);
+        return Math.abs(distance) > tolerance && Math.abs(distance + bandDepth) > tolerance;
+      },
+    };
+  }
+  if (!objectBounds || !shouldApplyEscapeHoles(params)) return null;
+  const centers = resolveEscapeHoleCenters(objectBounds, params);
+  return {
+    object,
+    onHoleWall: ([x, y, z], tolerance) => (
+      Math.abs(escapeHolesSdf(x, y, z, centers, params.escapeHoleAxis, params.escapeHoleDiameter)) < tolerance
+    ),
+  };
+}
 
 export function checkMinThickness(
   sdf: (x: number, y: number, z: number) => number,
@@ -216,6 +279,8 @@ export function checkMinThickness(
   minRequired: number,
   sampleCount: number = 1500,
   onProgress?: (fraction: number) => void,
+  /** Holes cut through the object's faces; their rims are not thin walls. */
+  perforated: PerforatedFaces | null = null,
 ): { passed: boolean; minMeasured: number; absoluteMin: number; sampled: number; thinPoints: number[] } {
   const { positions, triCount } = result;
   const unavailable = { passed: false, minMeasured: 0, absoluteMin: 0, sampled: 0, thinPoints: [] };
@@ -238,6 +303,16 @@ export function checkMinThickness(
   const maxDepth = Math.max(minRequired * 4, diagonal + marchStep * 4);
   if (!Number.isFinite(maxDepth)) return unavailable;
   const gradientStep = Math.max(1e-4, minRequired * 0.01);
+  /** Whether a chord with these ends and surface normals runs between a hole's wall and a face that follows the object. */
+  const cutsRim = ({ object, onHoleWall }: PerforatedFaces, a: Vec3, normalA: Vec3, b: Vec3, normalB: Vec3): boolean => {
+    const wallA = onHoleWall(a, gradientStep);
+    // Between two holes, or between two faces, a short chord is a thin part.
+    if (wallA === onHoleWall(b, gradientStep)) return false;
+    const [point, normal] = wallA ? [b, normalB] : [a, normalA];
+    const face = sdfNormal(object, point[0], point[1], point[2], gradientStep);
+    return face !== null
+      && Math.abs(face[0] * normal[0] + face[1] * normal[1] + face[2] * normal[2]) > FOLLOWING_FACE_ALIGNMENT;
+  };
   const thicknesses: number[] = [];
   // Where the thin rays start, so the viewer can point at them.
   const thinPoints: number[] = [];
@@ -293,6 +368,22 @@ export function checkMinThickness(
     if (!Number.isFinite(far) || !Number.isFinite(near)) continue;
     const thickness = far - near;
     if (thickness > 0) {
+      // Only a chord that would fail needs the extra field samples.
+      if (thickness < minRequired - 1e-3) {
+        const at = (distance: number): Vec3 => [
+          origin[0] + inward[0] * distance,
+          origin[1] + inward[1] * distance,
+          origin[2] + inward[2] * distance,
+        ];
+        const end = at(far);
+        const exit = sdfNormal(sdf, end[0], end[1], end[2], gradientStep);
+        if (exit) {
+          const alignment = exit[0] * inward[0] + exit[1] * inward[1] + exit[2] * inward[2];
+          if (alignment < MIN_EXIT_ALIGNMENT) continue;
+          if (perforated && alignment < MIN_RIM_EXIT_ALIGNMENT
+            && cutsRim(perforated, at(near), outward, end, exit)) continue;
+        }
+      }
       thicknesses.push(thickness);
       if (thickness < minRequired - 1e-3 && thinPoints.length < MAX_THIN_POINTS * 3) thinPoints.push(px, py, pz);
     }
@@ -328,10 +419,15 @@ export function topologyWarnings(
   if (disconnected.fragmentCount > 1) {
     warnings.push(validationWarning('multiple-bodies', `${disconnected.fragmentCount} separate solid bodies detected`));
   }
-  if (disconnected.voidCount > 0 && !params.escapeHoles) {
+  if (disconnected.voidCount > 0) {
+    // Escape holes do not clear the warning by being switched on: a void that is
+    // still enclosed in the finished mesh is one they did not open.
+    const voids = `${disconnected.voidCount} enclosed void network${disconnected.voidCount === 1 ? '' : 's'}`;
     warnings.push(validationWarning(
       'trapped-voids',
-      `${disconnected.voidCount} enclosed void network${disconnected.voidCount === 1 ? '' : 's'} and no escape holes: trapped powder/resin likely`,
+      shouldApplyEscapeHoles(params)
+        ? `${voids} not reached by the escape holes: trapped powder/resin likely`
+        : `${voids} and no escape holes: trapped powder/resin likely`,
     ));
   }
   if (disconnected.sliverCount > 0) {
@@ -350,25 +446,41 @@ export function runValidation(
   params: LatticeParams,
   originalBvh: MeshBVH | null,
   sphereRadius: number | null,
+  /** Points on the original mesh's surface; without them only outward deviation is measured. */
+  referencePoints: Float64Array | null = null,
 ): ValidationResult {
   // Outer deviation. Without a reference there is nothing to measure against:
   // report it as unmeasured (sampled 0, failing), never as a 0 mm pass.
   let outerDeviation: OuterDeviationMeasurement;
+  const objectSdf: ObjectSdf | null = sphereRadius !== null
+    ? sphereSdf(sphereRadius)
+    : originalBvh && ((x, y, z) => originalBvh.signedDistance([x, y, z]));
+  const objectBounds = sphereRadius !== null ? sampleShapeBounds('sphere', sphereRadius, 0) : originalBvh && originalBvh.getBounds();
   if (sphereRadius !== null) {
     outerDeviation = checkSphereDeviation(result, sphereRadius, params.toleranceMm);
   } else if (originalBvh) {
     outerDeviation = checkOuterDeviation(result, originalBvh, params.toleranceMm);
+    if (referencePoints && objectSdf) {
+      outerDeviation = withShortfall(
+        outerDeviation,
+        measureSurfaceShortfall(result, referencePoints, objectSdf, sdf, params),
+        params.toleranceMm,
+      );
+    }
   } else {
     outerDeviation = unmeasuredOuterDeviation();
   }
 
   // Min thickness
-  const minThickness = checkMinThickness(sdf, result, params.minFeatureSize);
+  const minThickness = checkMinThickness(
+    sdf, result, params.minFeatureSize, undefined, undefined, perforatedFaces(objectSdf, objectBounds, params),
+  );
 
   const { manifold, disconnected } = checkTopology(result);
   const warnings = [
     ...unmeasuredWarnings(outerDeviation, minThickness, sphereRadius !== null || Boolean(originalBvh)),
     ...topologyWarnings(disconnected, params),
+    ...deviationWarnings(outerDeviation, params.toleranceMm),
     ...processWarnings(params),
   ];
 

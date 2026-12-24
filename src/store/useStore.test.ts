@@ -541,7 +541,9 @@ describe('parameter continuity across model and type changes', () => {
 
     useStore.getState().setLatticeType('hexagon');
     let p = useStore.getState().params;
-    expect([p.cellSize, p.exportResolution, p.minFeatureSize, p.surfaceOnly, p.variant]).toEqual([4, 5, 2, true, 'implicit_conformal']);
+    expect([p.cellSize, p.exportResolution, p.minFeatureSize, p.surfaceOnly, p.variant]).toEqual([5, 5, 2, true, 'implicit_conformal']);
+    // The type's own values meet the minimum feature they are checked against.
+    for (const size of [p.strutDiameter, p.surfaceDepth, p.shellThickness]) expect(size).toBeGreaterThanOrEqual(p.minFeatureSize);
 
     useStore.getState().setLatticeType('gyroid');
     p = useStore.getState().params;

@@ -1,4 +1,5 @@
 import type { GridSdfSampler } from './marching-cubes';
+import { effectiveVariant } from './perforation';
 import type { Vec3 } from './vec3';
 import type { BoundingBox, EscapeHoleAxis, LatticeParams } from '../types/project';
 
@@ -11,7 +12,7 @@ export function shouldApplyEscapeHoles(params: LatticeParams): boolean {
   return params.escapeHoles
     && hasHoles
     && params.escapeHoleDiameter > 0
-    && params.variant === 'shell_core'
+    && effectiveVariant(params) === 'shell_core'
     && !params.noShell
     && !params.surfaceOnly;
 }
@@ -57,15 +58,21 @@ export function escapeHoleCenters(
   return points;
 }
 
-/** Hole centres for the current parameters: clicked points in manual mode, spread otherwise. */
-export function resolveEscapeHoleCenters(bounds: BoundingBox, params: LatticeParams): Vec3[] {
+/**
+ * Hole centres for the current parameters: clicked points in manual mode, spread otherwise.
+ *
+ * `objectBounds` is the object's own bounding box, the one the viewer previews
+ * holes against. Never pass the padded sampling grid: automatic centres scale
+ * with the box, so a second box places a second, offset set of holes.
+ */
+export function resolveEscapeHoleCenters(objectBounds: BoundingBox, params: LatticeParams): Vec3[] {
   if (params.escapeHolePlacement === 'manual') {
     const centers: Vec3[] = [];
     const list = params.escapeHoleManualCenters;
     for (let i = 0; i + 2 < list.length; i += 3) centers.push([list[i], list[i + 1], list[i + 2]]);
     return centers;
   }
-  return escapeHoleCenters(bounds, params.escapeHoleAxis, params.escapeHoleCount);
+  return escapeHoleCenters(objectBounds, params.escapeHoleAxis, params.escapeHoleCount);
 }
 
 /** Signed distance to the union of infinite cylinders along the build axis. */
@@ -89,15 +96,23 @@ export function escapeHolesSdf(
   return distance;
 }
 
-/** Cut the configured escape holes into an already sampled field. */
+/**
+ * Cut the configured escape holes into an already sampled field.
+ *
+ * Only for fields built with escape holes off because a whole-field step
+ * (thin-feature removal) had to run first; every other lattice field already
+ * contains its holes through `withEscapeHoles`. `bounds` and `cells` describe
+ * the sampling grid, `objectBounds` the object the holes are placed on.
+ */
 export function cutEscapeHolesInField(
   field: Float32Array,
   bounds: BoundingBox,
   cells: Vec3,
   params: LatticeParams,
+  objectBounds: BoundingBox,
 ): void {
   if (!shouldApplyEscapeHoles(params)) return;
-  const centers = resolveEscapeHoleCenters(bounds, params);
+  const centers = resolveEscapeHoleCenters(objectBounds, params);
   const [nx, ny, nz] = cells;
   const dx = (bounds.max[0] - bounds.min[0]) / nx;
   const dy = (bounds.max[1] - bounds.min[1]) / ny;
@@ -127,10 +142,10 @@ export function cutEscapeHolesInField(
 export function withEscapeHoles(
   base: SampledSdf,
   params: LatticeParams,
-  bounds: BoundingBox | null,
+  objectBounds: BoundingBox | null,
 ): SampledSdf {
-  if (!bounds || !shouldApplyEscapeHoles(params)) return base;
-  const centers = resolveEscapeHoleCenters(bounds, params);
+  if (!objectBounds || !shouldApplyEscapeHoles(params)) return base;
+  const centers = resolveEscapeHoleCenters(objectBounds, params);
   const result: SampledSdf = (x, y, z) => Math.max(
     base(x, y, z),
     -escapeHolesSdf(x, y, z, centers, params.escapeHoleAxis, params.escapeHoleDiameter),

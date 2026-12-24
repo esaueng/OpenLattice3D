@@ -84,6 +84,8 @@ describe('parseValidationResponse', () => {
     ['string maxDeviation', withField('outerDeviation.maxDeviation', '0.1')],
     ['NaN maxDeviation', withField('outerDeviation.maxDeviation', Number.NaN)],
     ['negative maxDeviation', withField('outerDeviation.maxDeviation', -1)],
+    ['negative maxShortfall', withField('outerDeviation.maxShortfall', -1)],
+    ['NaN maxEdgeShortfall', withField('outerDeviation.maxEdgeShortfall', Number.NaN)],
     ['infinite tolerance', withField('outerDeviation.tolerance', Number.POSITIVE_INFINITY)],
     ['fractional deviation sample count', withField('outerDeviation.sampled', 1.5)],
     ['missing minThickness', withField('minThickness', undefined)],

@@ -90,8 +90,10 @@ describe('path-aware generation limits', () => {
     const withHoles: LatticeParams = { ...DEFAULT_PARAMS, escapeHoles: true };
     expect(expectedGenerationPath(withHoles)).toBe('cpu-tiled');
     expect(fullFieldRequirement({ ...DEFAULT_PARAMS, thinSectionFilter: 0.8 })).toMatch(/thin-feature/);
-    expect(expectedGenerationPath({ ...DEFAULT_PARAMS, variant: 'implicit_conformal', latticeType: 'hexagon' })).toBe('cpu-single');
-    expect(expectedGenerationPath({ ...DEFAULT_PARAMS, variant: 'implicit_conformal', latticeType: 'triangle' })).toBe('cpu-single');
+    expect(expectedGenerationPath({ ...DEFAULT_PARAMS, variant: 'implicit_conformal', latticeType: 'hexagon', surfaceOnly: true })).toBe('cpu-single');
+    expect(expectedGenerationPath({ ...DEFAULT_PARAMS, variant: 'implicit_conformal', latticeType: 'triangle', surfaceOnly: true })).toBe('cpu-single');
+    // Only the surface band needs the global hole layout; solid skins and open lattices tile.
+    expect(expectedGenerationPath({ ...DEFAULT_PARAMS, variant: 'implicit_conformal', latticeType: 'hexagon' })).toBe('cpu-tiled');
     expect(expectedGenerationPath({ ...DEFAULT_PARAMS, variant: 'implicit_conformal', latticeType: 'gyroid' })).toBe('cpu-tiled');
   });
 

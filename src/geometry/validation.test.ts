@@ -5,12 +5,15 @@ import {
   FDM_OPEN_LATTICE_WARNING,
   NO_DEVIATION_REFERENCE_WARNING,
   OUTER_DEVIATION_UNMEASURED_WARNING,
+  perforatedFaces,
   runValidation,
   THICKNESS_UNMEASURED_WARNING,
   topologyWarnings,
 } from './validation';
-import { DEFAULT_PARAMS } from '../types/project';
-import type { MarchingCubesResult } from './marching-cubes';
+import { DEFAULT_PARAMS, type LatticeParams } from '../types/project';
+import { buildSampleShapeLattice } from './lattice';
+import { sampleShapeBounds, sampleShapeObjectSdf } from './sample-shapes';
+import { marchingCubes, type MarchingCubesResult } from './marching-cubes';
 
 function planarSurface(x: number): MarchingCubesResult {
   return {
@@ -95,6 +98,126 @@ describe('minimum-thickness validation against known solids', () => {
     expect(measured.minMeasured).toBeCloseTo(1, 5);
     expect(measured.absoluteMin).toBeCloseTo(0.1, 5);
     expect(measured.passed).toBe(false);
+  });
+});
+
+describe('thickness rays that clip an edge', () => {
+  /** One tiny triangle at a point, so exactly one ray starts there. */
+  const probe = (x: number, y: number, z: number): MarchingCubesResult => ({
+    positions: new Float32Array([x, y - 1e-3, z - 1e-3, x, y + 1e-3, z - 1e-3, x, y, z + 2e-3]),
+    normals: new Float32Array(3), triCount: 1,
+  });
+
+  /** A 4 mm hole along z through a solid ball. */
+  const drilledBall = (radius: number) => (x: number, y: number, z: number) =>
+    Math.max(Math.hypot(x, y, z) - radius, 2 - Math.hypot(x, y));
+
+  it('does not read a near-square hole rim on a curved face as a thin wall', () => {
+    // Just under the surface a ray leaving the hole wall runs almost parallel to
+    // the surface and exits after a short chord.
+    const sdf = drilledBall(15);
+    const z = 14.85;
+    expect(Math.sqrt(15 * 15 - z * z) - 2).toBeLessThan(0.8);
+    expect(checkMinThickness(sdf, probe(2, 0, z), 0.8, 1).sampled).toBe(0);
+    // Slightly lower, the same hole wall has real material behind it.
+    expect(checkMinThickness(sdf, probe(2, 0, 14.5), 0.8, 1).absoluteMin).toBeCloseTo(Math.sqrt(15 * 15 - 14.5 * 14.5) - 2, 3);
+  });
+
+  it('gives only the hole rims of a perforated band more room, not its own thin parts', () => {
+    const band: LatticeParams = {
+      ...DEFAULT_PARAMS, latticeType: 'hexagon', variant: 'implicit_conformal', surfaceOnly: true, surfaceDepth: 2.5,
+    };
+    // On a tighter curve the rim sharpens to 64 degrees.
+    const ball = (x: number, y: number, z: number) => Math.hypot(x, y, z) - 5;
+    const ballFaces = perforatedFaces(ball, null, band);
+    const rim = probe(2, 0, 4.5);
+    expect(checkMinThickness(drilledBall(5), rim, 0.8, 1).passed).toBe(false);
+    expect(checkMinThickness(drilledBall(5), rim, 0.8, 1, undefined, ballFaces).sampled).toBe(0);
+    // Two faces of the object meeting at 64 degrees are thin in a band as well.
+    const half = (32 * Math.PI) / 180;
+    const wedge = (x: number, y: number) => Math.abs(x) * Math.cos(half) - y * Math.sin(half);
+    const tip = probe(0.2 * Math.tan(half), 0.2, 0);
+    expect(checkMinThickness(wedge, tip, 0.8, 1, undefined, perforatedFaces(wedge, null, band))).toMatchObject({ passed: false, sampled: 1 });
+    // So is a thin wall between two holes.
+    const holes = (x: number, y: number, z: number) => Math.max(ball(x, y, z), 2 - Math.hypot(x - 2.2, y), 2 - Math.hypot(x + 2.2, y));
+    expect(checkMinThickness(holes, probe(0.2, 0, 0), 0.8, 1, undefined, ballFaces).absoluteMin).toBeCloseTo(0.4, 3);
+  });
+
+  it('passes a solid ball with an escape hole, whose rim is no thin wall', () => {
+    const params: LatticeParams = {
+      ...DEFAULT_PARAMS, minFeatureSize: 0.5, shellThickness: 5,
+      escapeHoles: true, escapeHoleCount: 1, escapeHoleDiameter: 4, escapeHoleAxis: 'z',
+    };
+    const bounds = sampleShapeBounds('sphere', 5, 0);
+    const object = sampleShapeObjectSdf('sphere', 5);
+    const sdf = buildSampleShapeLattice('sphere', 5, params, 1);
+    const mesh = marchingCubes(sdf, sampleShapeBounds('sphere', 5, 1), 96);
+    const holes = perforatedFaces(object, bounds, params);
+    for (const samples of [200, mesh.triCount]) {
+      const thickness = checkMinThickness(sdf, mesh, 0.5, samples, undefined, holes);
+      expect(thickness.absoluteMin).toBeGreaterThanOrEqual(0.5 - 1e-3);
+      expect(thickness.passed).toBe(true);
+    }
+    // The hole itself does not excuse a wall that really is thin beside it.
+    const thin = (x: number, y: number, z: number) => Math.max(sdf(x, y, z), 2 - Math.hypot(x - 4.3, y));
+    expect(checkMinThickness(thin, probe(2, 0, 0), 0.5, 1, undefined, holes).absoluteMin).toBeCloseTo(0.3, 3);
+  });
+
+  it('knows which designs cut holes through the faces of the object', () => {
+    const object = sampleShapeObjectSdf('cube', 25);
+    const bounds = sampleShapeBounds('cube', 25, 0);
+    const holes: LatticeParams = { ...DEFAULT_PARAMS, escapeHoles: true, escapeHoleCount: 1, escapeHoleDiameter: 6, escapeHoleAxis: 'z' };
+    expect(perforatedFaces(object, bounds, DEFAULT_PARAMS)).toBeNull();
+    expect(perforatedFaces(null, null, holes)).toBeNull();
+    const escape = perforatedFaces(object, bounds, holes)!;
+    expect(escape.onHoleWall([3, 0, 9], 1e-6)).toBe(true);
+    expect(escape.onHoleWall([9, 0, 15], 1e-6)).toBe(false);
+    const band = perforatedFaces(object, bounds, {
+      ...holes, latticeType: 'hexagon', variant: 'implicit_conformal', surfaceOnly: true, surfaceDepth: 2.5,
+    })!;
+    // The cube spans 30 mm: the band's faces lie at z = 15 and z = 12.5.
+    expect([15, 14, 12.5].map((z) => band.onHoleWall([0, 0, z], 1e-6))).toEqual([false, true, false]);
+  });
+
+  it('measures the wall between two escape holes, even where one of them runs along the object', () => {
+    // Deep inside a ball the wall of a hole can face the way the ball does.
+    const params: LatticeParams = {
+      ...DEFAULT_PARAMS, minFeatureSize: 1.1, shellThickness: 10, escapeHoles: true, escapeHoleDiameter: 4, escapeHoleAxis: 'z',
+      escapeHolePlacement: 'manual', escapeHoleManualCenters: [0, 0, 0, 3.6, 1.907878, 0],
+    };
+    const ball = (x: number, y: number, z: number) => Math.hypot(x, y, z) - 10;
+    const sdf = (x: number, y: number, z: number) => Math.max(
+      ball(x, y, z), 2 - Math.hypot(x, y), 2 - Math.hypot(x - 3.6, y - 1.907878),
+    );
+    const faces = perforatedFaces(ball, sampleShapeBounds('sphere', 10, 0), params);
+    const between = checkMinThickness(sdf, probe(2, 0, 0), 1.1, 1, undefined, faces);
+    expect(between.absoluteMin).toBeCloseTo(1, 3);
+    expect(between.passed).toBe(false);
+  });
+
+  it('still fails thin struts, thin curved walls and sharp wedges', () => {
+    const strut = (x: number, y: number) => Math.hypot(x, y) - 0.25;
+    expect(checkMinThickness(strut, probe(0.25, 0, 0), 0.8, 1)).toMatchObject({ passed: false, sampled: 1 });
+    const tube = (x: number, y: number) => Math.abs(Math.hypot(x, y) - 5) - 0.2;
+    expect(checkMinThickness(tube, probe(5.2, 0, 0), 0.8, 1).absoluteMin).toBeCloseTo(0.4, 3);
+    // A 40 degree wedge along z, 0.8 mm from its tip.
+    const half = (20 * Math.PI) / 180;
+    const wedge = (x: number, y: number) => Math.abs(x) * Math.cos(half) - y * Math.sin(half);
+    const result = checkMinThickness(wedge, probe(0.8 * Math.tan(half), 0.8, 0), 0.8, 1);
+    expect(result).toMatchObject({ passed: false, sampled: 1 });
+  });
+
+  it.each([50, 60, 70])('still finds the thin tip of a %i degree cone', (angle) => {
+    const half = (angle / 2) * (Math.PI / 180);
+    // A cone with its tip at the top and a base that meets the side at a right angle.
+    const cone = (x: number, y: number, z: number) => Math.max(
+      Math.hypot(x, y) * Math.cos(half) + z * Math.sin(half),
+      Math.hypot(x, y, z) - 6,
+    );
+    const mesh = marchingCubes(cone, { min: [-5, -5, -7], max: [5, 5, 1] }, 80);
+    const thickness = checkMinThickness(cone, mesh, 0.8, mesh.triCount);
+    expect(thickness.passed).toBe(false);
+    expect(thickness.absoluteMin).toBeLessThan(0.75);
   });
 });
 
@@ -203,7 +326,15 @@ describe('coded validation warnings', () => {
     expect(topologyWarnings(counts(1, 2, 0), DEFAULT_PARAMS)).toEqual([
       { code: 'trapped-voids', message: '2 enclosed void networks and no escape holes: trapped powder/resin likely' },
     ]);
-    expect(topologyWarnings(counts(1, 2, 0), { ...DEFAULT_PARAMS, escapeHoles: true })).toEqual([]);
+    // Voids that survive escape holes are the ones the holes missed.
+    expect(topologyWarnings(counts(1, 45, 0), { ...DEFAULT_PARAMS, escapeHoles: true })).toEqual([
+      { code: 'trapped-voids', message: '45 enclosed void networks not reached by the escape holes: trapped powder/resin likely' },
+    ]);
+    expect(topologyWarnings(counts(1, 0, 0), { ...DEFAULT_PARAMS, escapeHoles: true })).toEqual([]);
+    // Switched on, but the open layout has no skin to cut them into.
+    expect(topologyWarnings(counts(1, 1, 0), { ...DEFAULT_PARAMS, escapeHoles: true, noShell: true })).toEqual([
+      { code: 'trapped-voids', message: '1 enclosed void network and no escape holes: trapped powder/resin likely' },
+    ]);
     expect(topologyWarnings(counts(1, 0, 1), DEFAULT_PARAMS)).toEqual([
       { code: 'zero-volume-slivers', message: '1 zero-volume sliver (negligible, but present in the export)' },
     ]);

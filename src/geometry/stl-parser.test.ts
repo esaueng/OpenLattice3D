@@ -121,6 +121,68 @@ describe('parseSTL ascii', () => {
   endfacet
 endsolid test`;
 
+  const facetAt = (x: number) => `facet normal 0 0 1\nouter loop\nvertex ${x} 0 0\nvertex ${x + 1} 0 0\nvertex ${x} 1 0\nendloop\nendfacet\n`;
+  const parseText = (text: string) => parseSTL(new TextEncoder().encode(text).buffer as ArrayBuffer);
+
+  it('reads every solid in a multi-solid file', () => {
+    const mesh = parseText(`solid base\n${facetAt(0)}${facetAt(2)}endsolid base\nsolid lid\n${facetAt(4)}endsolid lid\n\nsolid\n${facetAt(6)}endsolid\n`);
+    expect(mesh.triCount).toBe(4);
+    expect([0, 1, 2, 3].map((i) => mesh.positions[i * 9])).toEqual([0, 2, 4, 6]);
+  });
+
+  it('reads every solid of a file without line breaks', () => {
+    const file = `solid empty endsolid empty solid a ${facetAt(0)}${facetAt(2)}endsolid a solid b ${facetAt(4)}endsolid b`;
+    const mesh = parseText(file.replace(/\n/g, ' '));
+    expect([0, 1, 2].map((i) => mesh.positions[i * 9])).toEqual([0, 2, 4]);
+    expect(mesh.triCount).toBe(3);
+  });
+
+  it('never skips a broken facet, wherever it stands in a later solid', () => {
+    const tokens = facetAt(2).trim().split(/\s+/);
+    let checked = 0;
+    for (let at = 1; at < tokens.length; at++) {
+      for (const broken of [
+        tokens.slice(0, at),
+        tokens.filter((_, i) => i !== at),
+        ...['x', 'NaN', 'solid', 'endsolid', 'facet'].map((word) => tokens.map((token, i) => (i === at ? word : token))),
+      ]) {
+        for (const wrap of [0, 1, at, broken.length]) {
+          for (const more of ['', facetAt(4)]) {
+            const facet = `${broken.slice(0, wrap).join(' ')}\n${broken.slice(wrap).join(' ')}`;
+            const text = `solid a\n${facetAt(0)}endsolid a\nsolid B ${facet}\n${more}endsolid B\n`;
+            for (const file of [text, text.replace(/\n/g, ' '), text.replace('solid B', '')]) {
+              checked++;
+              expect(() => parseText(file), file).toThrow(/^STL parse failed at line \d+/);
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBe((tokens.length - 1) * 7 * 4 * 2 * 3);
+  });
+
+  it('names the line when the separate word "facet" stands in the name of a solid', () => {
+    expect(() => parseText(`solid a\n${facetAt(0)}endsolid a\nsolid facet plate\n${facetAt(2)}endsolid facet plate`))
+      .toThrow('STL parse failed at line 10: expected normal after facet, found plate');
+    expect(parseText(`solid faceted_plate facets\n${facetAt(0)}endsolid faceted_plate facets`).triCount).toBe(1);
+  });
+
+  it('rejects a single-line solid that is cut off inside its first facet', () => {
+    const whole = `solid a ${facetAt(0)}endsolid a solid b ${facetAt(2)}endsolid b`.replace(/\n/g, ' ');
+    expect(parseText(whole).triCount).toBe(2);
+    const second = whole.lastIndexOf('facet normal');
+    for (const cut of ['facet normal', 'facet normal 0 0', 'facet normal 0 0 1 outer', 'facet normal 0 0 1 outer loop vertex 2']) {
+      expect(() => parseText(whole.slice(0, second + cut.length))).toThrow(/STL parse failed at line 1/);
+    }
+  });
+
+  it('applies the triangle budget across solids and rejects a broken later solid', () => {
+    const second = `solid a\n${facetAt(0)}${facetAt(1)}endsolid a\nsolid b\n${facetAt(2)}endsolid b`;
+    expect(() => parseSTL(new TextEncoder().encode(second).buffer as ArrayBuffer, { ...DEFAULT_IMPORT_LIMITS, maxTriangles: 2 }))
+      .toThrow(/triangle count exceeds/);
+    expect(() => parseText(`solid a\n${facetAt(0)}endsolid a\nsolid b\nfacet normal 0 0 1\nouter loop\nvertex 0 0`)).toThrow(/STL parse failed at line/);
+  });
+
   it('parses an ASCII STL', () => {
     const mesh = parseSTL(new TextEncoder().encode(ascii).buffer as ArrayBuffer);
     expect(mesh.triCount).toBe(1);

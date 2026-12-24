@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { cutEscapeHolesInField } from '../geometry/escape-holes';
 import {
   MAX_SINGLE_GENERATION_GRID,
   MAX_TILED_GENERATION_GRID,
@@ -215,7 +214,7 @@ describe('procedural tile kernel', () => {
     }
   });
 
-  it('cuts escape holes from the grid bounds as the single-worker path does', async () => {
+  it('cuts the same escape holes as the single-worker path', async () => {
     const params: LatticeParams = {
       ...DEFAULT_PARAMS, escapeHoles: true, escapeHoleCount: 3, escapeHoleDiameter: 6,
     };
@@ -224,7 +223,6 @@ describe('procedural tile kernel', () => {
     const cells: [number, number, number] = [resolution, resolution, resolution];
     // Single-worker sequence from lattice-worker.ts.
     const field = sampleSdfField(buildSampleShapeLattice('cube', 25, params, 3), bounds, cells);
-    cutEscapeHolesInField(field, bounds, cells, params);
     sealFieldBoundary(field, cells, 0);
     const single = closeBoundaryLoops(marchingCubesFromField(field, bounds, cells, 0)).result;
 
@@ -237,20 +235,5 @@ describe('procedural tile kernel', () => {
     // from the whole grid's; geometry agrees to rounding.
     expect(Math.abs(tiled.triCount - single.triCount)).toBeLessThanOrEqual(single.triCount * 1e-3);
     expect(Math.abs(signedVolume(tiled) - signedVolume(single))).toBeLessThan(signedVolume(single) * 1e-4);
-
-    // Without the grid-bound cut (the former tile kernel) the holes differ.
-    const formerJobs: LatticeTileJob[] = [];
-    await runTiledGeneration(
-      params, 3, 'cube', 25, bounds, resolution,
-      noProgress, notCancelled, { workerCount: 1, createWorker: () => new RecordingTileWorker(formerJobs) },
-    );
-    let formerVolume = 0;
-    for (const job of formerJobs) {
-      formerVolume += signedVolume(marchingCubesRectangular(
-        buildSampleShapeLattice(job.shape, job.sphereRadius, job.params, job.generationSeed),
-        job.bounds, job.cells, 0,
-      ));
-    }
-    expect(Math.abs(formerVolume - signedVolume(single))).toBeGreaterThan(signedVolume(single) * 1e-3);
   });
 });

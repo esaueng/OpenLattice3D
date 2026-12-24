@@ -155,7 +155,6 @@ function buildTileJobs(
           sphereRadius,
           cells: [cellsX, cellsY, cellsZ],
           bounds: tileBounds,
-          gridBounds: bounds,
           gridCells,
           origin: [x, y, z],
         });
@@ -214,7 +213,7 @@ export function runTiledGeneration(
 
 export interface MeshTiledGenerationInput {
   bvh: MeshBVH;
-  /** Requested parameters (escape holes are cut into the field from these). */
+  /** Requested parameters; tile skipping is planned from these. */
   params: LatticeParams;
   /** Parameters the field is built from, as on the single-worker path. */
   fieldParams: LatticeParams;
@@ -279,7 +278,6 @@ export function runMeshTiledGeneration(
       type: 'mesh-init',
       bvh,
       fieldParams: input.fieldParams,
-      params: input.params,
       generationSeed: input.generationSeed,
       keepOutTris: [...input.keepOutTris],
       keepInTris: [...input.keepInTris],

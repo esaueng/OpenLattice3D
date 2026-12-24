@@ -3,19 +3,14 @@
 // grid-order merge.
 //
 // Every tile is a window of the single-worker sampling grid. Samples are taken
-// at the whole grid's coordinates, escape holes and the boundary seal are
-// applied per sample exactly as the single-worker path applies them to the
-// whole field, and triangles are merged back in whole-grid emission order. The
-// merged soup is therefore byte-identical to the single-worker soup before
-// cleanup, for any worker count.
+// at the whole grid's coordinates, the boundary seal is applied per sample
+// exactly as the single-worker path applies it to the whole field, and
+// triangles are merged back in whole-grid emission order. The merged soup is
+// therefore byte-identical to the single-worker soup before cleanup, for any
+// worker count. Escape holes are part of the lattice field on both paths.
 import { workerFailure } from '../utils/failure-cause';
 import { MeshBVH, type SerializedMeshBVH } from '../geometry/bvh';
 import { unpackSerializedMeshBVH } from '../geometry/bvh-serialization';
-import {
-  resolveEscapeHoleCenters,
-  escapeHolesSdf,
-  shouldApplyEscapeHoles,
-} from '../geometry/escape-holes';
 import { assertGenerationGrid, assertGenerationOutputBudget, generationSampleCount } from '../geometry/generation-limits';
 import { buildCombinedSDF, type SdfFunction } from '../geometry/lattice';
 import {
@@ -51,10 +46,8 @@ export function buildImportedMeshSdf(
 
 export interface MeshTileContext {
   sdf: SdfFunction;
-  params: LatticeParams;
   gridBounds: { min: Vec3; max: Vec3 };
   gridCells: Vec3;
-  holeCenters: Vec3[] | null;
 }
 
 /**
@@ -67,22 +60,18 @@ export function createMeshTileContext(init: MeshTileInit): MeshTileContext {
   const bvh = MeshBVH.fromSerialized(unpackSerializedMeshBVH(init.bvh));
   return {
     sdf: buildImportedMeshSdf(bvh, init.fieldParams, init.generationSeed, init.keepOutTris, init.keepInTris),
-    params: init.params,
     gridBounds: init.gridBounds,
     gridCells: init.gridCells,
-    holeCenters: shouldApplyEscapeHoles(init.params)
-      ? resolveEscapeHoleCenters(init.gridBounds, init.params)
-      : null,
   };
 }
 
 /**
- * Sample, cut escape holes, seal and extract one window. Each step matches
- * the single-worker sequence `sampleSdfField` -> `cutEscapeHolesInField` ->
- * `sealFieldBoundary` -> `marchingCubesFromField` for the samples it covers.
+ * Sample, seal and extract one window. Each step matches the single-worker
+ * sequence `sampleSdfField` -> `sealFieldBoundary` -> `marchingCubesFromField`
+ * for the samples it covers.
  */
 export function computeMeshTile(context: MeshTileContext, job: Pick<MeshTileJob, 'origin' | 'cells'>): FieldWindowResult {
-  const { sdf, params, gridBounds, gridCells, holeCenters } = context;
+  const { sdf, gridBounds, gridCells } = context;
   const [cx, cy, cz] = job.cells;
   const [ox, oy, oz] = job.origin;
   const field = new Float32Array(generationSampleCount(job.cells));
@@ -98,27 +87,6 @@ export function computeMeshTile(context: MeshTileContext, job: Pick<MeshTileJob,
       const py = minY + (oy + y) * dy;
       for (let x = 0; x <= cx; x++, index++) {
         field[index] = sdf(minX + (ox + x) * dx, py, pz);
-      }
-    }
-  }
-
-  if (holeCenters) {
-    index = 0;
-    for (let z = 0; z <= cz; z++) {
-      const pz = minZ + (oz + z) * dz;
-      for (let y = 0; y <= cy; y++) {
-        const py = minY + (oy + y) * dy;
-        for (let x = 0; x <= cx; x++, index++) {
-          const hole = escapeHolesSdf(
-            minX + (ox + x) * dx,
-            py,
-            pz,
-            holeCenters,
-            params.escapeHoleAxis,
-            params.escapeHoleDiameter,
-          );
-          field[index] = Math.max(field[index], -hole);
-        }
       }
     }
   }
