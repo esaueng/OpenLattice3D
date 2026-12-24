@@ -42,6 +42,21 @@ export function kernelSupports(params: Pick<LatticeParams, 'variant' | 'latticeT
   return LATTICES.includes(params.latticeType) && !isPerforatedBand(params);
 }
 
+/** Farthest coordinate, in mm, at which neighbouring Float32 values are under 0.0005 mm apart. */
+const FARTHEST_COORDINATE = 8192;
+
+/**
+ * Whether Float32 vertices can hold this grid's surface to 0.001 mm. The kernel
+ * keeps every crossing strictly between two grid points, which costs up to one
+ * Float32 step, so those steps must be small against the tolerance and the
+ * grid. Parts farther out stay in TypeScript.
+ */
+export function kernelResolves(bounds: { min: Vec3; max: Vec3 }, cells: Vec3): boolean {
+  const farthest = Math.max(...[...bounds.min, ...bounds.max].map(Math.abs));
+  const finest = Math.min(...cells.map((count, axis) => (bounds.max[axis] - bounds.min[axis]) / count));
+  return farthest < FARTHEST_COORDINATE && finest > 8 * farthest * 2 ** -23;
+}
+
 export function encodeScene(
   params: LatticeParams,
   generationSeed: number,

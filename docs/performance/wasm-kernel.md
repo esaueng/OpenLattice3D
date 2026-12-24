@@ -109,6 +109,10 @@ Perforated hexagon and triangle bands and the comparison grid always
 use TypeScript: they are built from a global set of relaxed surface points. A
 perforated hexagon band on the bracket still takes about 7.5 seconds.
 
+Parts reaching 8,192 mm or more from the origin, and grids finer than eight
+Float32 steps, use TypeScript too: Float32 vertices are too coarse there for the
+kernel to keep crossings off the grid points within 0.001 mm.
+
 ## Differences from the TypeScript output
 
 Every sample's sign agrees with the TypeScript field except within 0.0003 mm of
@@ -133,7 +137,7 @@ Some parts that failed the manifold check for these reasons now pass it.
 ## Building it
 
 `npm run build:kernel` needs `rustup` with the version in
-`kernel/rust-toolchain.toml`. The binary (178 kB, 71 kB compressed) is
+`kernel/rust-toolchain.toml`. The binary (152 kB, 60 kB compressed) is
 committed, because the Cloudflare Workers Builds image has no Rust toolchain.
 The compiler is pinned and source paths are remapped, so rebuilding gives the
 same bytes; CI rebuilds it and fails on any difference.

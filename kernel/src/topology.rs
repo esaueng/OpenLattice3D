@@ -120,15 +120,21 @@ pub fn census(pos: &[f32]) -> Census {
         }
     }
     let mut slot = vec![NONE; tris];
-    let mut volumes = Vec::new();
+    let mut volumes: Vec<f64> = Vec::new();
+    // Measured from each component's first corner, so that rounding does not
+    // grow with the distance from the origin.
+    let mut corners: Vec<[f64; 3]> = Vec::new();
     for t in 0..tris {
         let r = root(&mut parent, t as u32) as usize;
         if slot[r] == NONE {
             slot[r] = volumes.len() as u32;
             volumes.push(0.0);
+            corners.push(core::array::from_fn(|a| pos[t * 9 + a] as f64));
         }
-        let p = |k: usize| pos[t * 9 + k] as f64;
-        volumes[slot[r] as usize] += (p(0) * (p(4) * p(8) - p(5) * p(7)) - p(1) * (p(3) * p(8) - p(5) * p(6)) + p(2) * (p(3) * p(7) - p(4) * p(6))) / 6.0;
+        let from = corners[slot[r] as usize];
+        let p = |k: usize| pos[t * 9 + k] as f64 - from[k % 3];
+        volumes[slot[r] as usize] += p(0) * (p(4) * p(8) - p(5) * p(7)) - p(1) * (p(3) * p(8) - p(5) * p(6)) + p(2) * (p(3) * p(7) - p(4) * p(6));
     }
+    volumes.iter_mut().for_each(|v| *v /= 6.0);
     Census { boundary, non_manifold, volumes }
 }

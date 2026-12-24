@@ -13,10 +13,10 @@ import { DEFAULT_PARAMS, type LatticeParams, type LatticeType, type SampleShape 
 import { analyzeTopology, signedVolume } from '../../geometry/__tests__/helpers';
 import { InlineKernelWorker } from '../../backend/wasm-backend';
 import { kernelModule } from './__tests__/kernel-module';
-import { LatticeKernel } from './kernel';
+import { KERNEL_TILE_CELLS, KERNEL_TILE_SAMPLES, LatticeKernel } from './kernel';
 import { KernelEngine, type KernelRequest } from './kernel-engine';
 import { subsetSoup } from './mesh-distance';
-import { encodeScene, kernelSupports } from './scene';
+import { encodeScene, gridFrame, kernelSupports } from './scene';
 
 const LATTICES: LatticeType[] = [
   'gyroid', 'schwarzP', 'schwarzD', 'neovius', 'iwp', 'spinodal',
@@ -37,30 +37,60 @@ function grow({ min, max }: Bounds, pad: number): Bounds {
   return { min: min.map((value) => value - pad) as Vec3, max: max.map((value) => value + pad) as Vec3 };
 }
 
-/** Largest difference between the two fields, and sign disagreements, over an oblique plane. */
-function comparePlane(config: Float64Array, meshes: [number, number, number], field: Field, { min, max }: Bounds) {
-  const size = 40;
-  const span = max.map((value, axis) => value - min[axis]);
-  const u: Vec3 = [(span[0] * 0.9) / size, (span[1] * 0.1) / size, (span[2] * 0.05) / size];
-  const v: Vec3 = [(-span[0] * 0.05) / size, (span[1] * 0.6) / size, (span[2] * 0.6) / size];
-  const origin = min.map((low, axis) => (low + max[axis]) / 2 - (u[axis] + v[axis]) * (size / 2) + 0.37) as Vec3;
+/**
+ * Compare the kernel's field with the TypeScript one through what generation
+ * uses of it: `signs` counts samples of an oblique grid that disagree, `worst`
+ * is the largest relative difference in value at a vertex the kernel placed on
+ * the surface, and `displaced` is the farthest one lies, in mm, from where the
+ * TypeScript samples cross zero.
+ */
+function compareField(config: Float64Array, meshes: [number, number, number], field: Field, bounds: Bounds) {
+  const { min, max } = bounds;
+  const n = KERNEL_TILE_CELLS;
+  const cells: Vec3 = [n, n, n];
+  const place = { grid: cells, origin: [0, 0, 0] as Vec3, cells };
+  const span = max.map((value, axis) => (value - min[axis]) / n);
+  const across = [
+    [span[0] * 0.8, span[1] * 0.1, span[2] * 0.05],
+    [span[0] * -0.05, span[1] * 0.6, span[2] * 0.5],
+    [span[0] * 0.1, span[1] * -0.5, span[2] * 0.6],
+  ];
+  const corner = min.map((low, axis) => (low + max[axis]) / 2 + 0.37 - (n / 2) * (across[0][axis] + across[1][axis] + across[2][axis]));
   const scene = kernel.createScene(config, ...meshes);
-  const frame = new Float64Array([...origin, ...u, ...v, 0, 0, 0]);
-  // A band wider than the part asks for the exact value everywhere.
-  const values = kernel.samplePlane(scene, frame, size, 0, size, 1e9);
+  const inside = kernel.tileSigns(scene, new Float64Array([...corner, ...across.flat()]), place);
+  const { positions } = kernel.extractTile(scene, gridFrame(bounds, cells), place);
   kernel.freeScene(scene);
-  let worst = 0;
+
   let signs = 0;
-  for (let j = 0; j < size; j++) {
-    for (let i = 0; i < size; i++) {
-      const at = [0, 1, 2].map((axis) => origin[axis] + i * u[axis] + j * v[axis]);
-      const expected = field(at[0], at[1], at[2]);
-      const actual = values[j * size + i];
-      worst = Math.max(worst, Math.abs(expected - actual) / (1 + Math.abs(expected)));
-      if (expected < 0 !== actual < 0 && Math.abs(expected) > 1e-4) signs++;
-    }
+  // Samples nearer the surface than this count as outside by design.
+  const snap = Math.max(1e-4, 1.001e-4 * Math.min(...across.map((step) => Math.hypot(...step))));
+  // A stride with no factor in common with the grid visits it evenly.
+  for (let at = 0; at < KERNEL_TILE_SAMPLES ** 3; at += 17) {
+    const index = [at % 32, (at >> 5) % 32, at >> 10];
+    const [x, y, z] = corner.map((low, axis) => low + index[0] * across[0][axis] + index[1] * across[1][axis] + index[2] * across[2][axis]);
+    const expected = field(x, y, z);
+    if (Math.abs(expected) > snap && expected < 0 !== Boolean((inside[at >> 5] >>> index[0]) & 1)) signs++;
   }
-  return { worst, signs };
+
+  let worst = 0;
+  let displaced = 0;
+  let measured = 0;
+  const every = 3 * Math.max(1, Math.floor(positions.length / 3 / 211));
+  for (let i = 0; i < positions.length; i += every) {
+    const grid = [0, 1, 2].map((axis) => (positions[i + axis] - min[axis]) / span[axis]);
+    const off = grid.map((value) => Math.abs(value - Math.round(value)));
+    const axis = off.indexOf(Math.max(...off));
+    const ends = [0, 1].map((end) => grid.map((value, a) => (a === axis ? Math.floor(value) + end : Math.round(value))));
+    const [a, b] = ends.map((end) => field(...(end.map((value, a) => min[a] + value * span[a]) as Vec3)));
+    // Values this near zero are deliberately moved off the grid point.
+    if (Math.min(Math.abs(a), Math.abs(b)) < 1e-3) continue;
+    measured++;
+    const t = grid[axis] - Math.floor(grid[axis]);
+    displaced = Math.max(displaced, Math.abs(a / (a - b) - t) * span[axis]);
+    // Crossings are kept 1/4096 of an edge off its ends; there only `displaced` applies.
+    if (Math.min(t, 1 - t) > 1 / 4000) worst = Math.max(worst, Math.abs(a + (b - a) * t) / (1 + Math.abs(b - a)));
+  }
+  return { signs, worst, displaced, measured };
 }
 
 const VARIATIONS: [string, Partial<LatticeParams>, number][] = [
@@ -93,11 +123,13 @@ describe('kernel field', () => {
         const field = shape
           ? buildSampleShapeLattice(shape, RADIUS, params, seed)
           : buildCombinedSDF({ bvh: tree, params, generationSeed: seed });
-        const { worst, signs } = comparePlane(
+        const { worst, displaced, signs, measured } = compareField(
           encodeScene(params, seed, object, holes), [shape ? 0 : packed, 0, 0], field, grow(bounds, 4),
         );
         expect(signs, `${name} on ${shape ?? 'mesh'}: signs`).toBe(0);
         expect(worst, `${name} on ${shape ?? 'mesh'}: largest difference`).toBeLessThan(1e-4);
+        expect(displaced, `${name} on ${shape ?? 'mesh'}: vertex position`).toBeLessThan(1e-3);
+        expect(measured, `${name} on ${shape ?? 'mesh'}: vertices compared`).toBeGreaterThan(50);
       }
     }
     kernel.release(packed);
@@ -127,12 +159,32 @@ describe('kernel field', () => {
       const field = buildCombinedSDF({
         bvh: tree, params, generationSeed: 0, keepOutTris: new Set(keepOutTris), keepInTris: new Set(keepInTris),
       });
-      const { worst, signs } = comparePlane(encodeScene(params, 0, { kind: 'mesh' }, []), meshes, field, grow(boundsOf(mesh), 4));
+      const { worst, displaced, signs, measured } = compareField(encodeScene(params, 0, { kind: 'mesh' }, []), meshes, field, grow(boundsOf(mesh), 4));
       expect(signs).toBe(0);
+      expect(measured).toBeGreaterThan(50);
+      expect(displaced).toBeLessThan(1e-3);
       // Single precision resolves 0.0005 mm four metres out.
       expect(worst).toBeLessThan(mesh === moved ? 1e-3 : 1e-4);
     }
     for (const pointer of meshes) kernel.release(pointer);
+  });
+
+  it('takes the side of the same face as MeshBVH when two are equally near', () => {
+    // Two sheets facing up, half a millimetre apart: a point midway is under one and over the other.
+    const sheet = (z: number) => Array.from({ length: 9 }, (_, i) => 2 * i - 9).flatMap((x) => [x, -1, z, x + 2, -1, z, x + 1, 1, z]);
+    for (const [first, second] of [[0.25, -0.25], [-0.25, 0.25]]) {
+      const positions = new Float32Array([...sheet(first), ...sheet(second)]);
+      const triCount = positions.length / 9;
+      const tree = new MeshBVH(positions, new Float32Array(triCount * 3), triCount);
+      const packed = kernel.buildMesh(positions, triCount);
+      for (let x = -8; x <= 8; x += 0.5) {
+        // The triangle listed first decides.
+        const side = -Math.sign(first);
+        expect([x, Math.sign(tree.signedDistance([x, 0, 0]))]).toEqual([x, side]);
+        expect([x, Math.sign(kernel.meshDistance(packed, x, 0, 0, true))]).toEqual([x, side]);
+      }
+      kernel.release(packed);
+    }
   });
 
   it('measures the same distances to a mesh as MeshBVH', () => {
@@ -201,6 +253,55 @@ describe('kernel extraction', () => {
     expect(worst).toBeLessThan(1e-3);
   });
 
+  it.each([0, 500, 4000, 8000])('keeps faces in place %i mm from the origin', async (offset) => {
+    const part = generateCubeMesh(24);
+    const positions = part.positions.map((value) => value + offset);
+    const cells = 72;
+    const moved = { ...part, positions };
+    // Faces lie on a grid layer, where a crossing has to be kept off the grid points.
+    const bounds: Bounds = { min: [offset - 16, offset - 16, offset - 16], max: [offset + 16, offset + 16, offset + 16] };
+    const result = (await engine(1).generate({ ...request(DEFAULT_PARAMS, moved, cells), bounds }, () => {}))!;
+    for (let axis = 0; axis < 3; axis++) {
+      const along = result.positions.filter((_, i) => i % 3 === axis);
+      expect(Math.abs(along.reduce((a, b) => Math.max(a, b)) - offset - 12)).toBeLessThan(1e-3);
+      expect(Math.abs(along.reduce((a, b) => Math.min(a, b)) - offset + 12)).toBeLessThan(1e-3);
+    }
+    expect(analyzeTopology(result)).toMatchObject({ boundaryEdges: 0, nonManifoldEdges: 0, degenerateTriangles: 0 });
+  });
+
+  it.each([
+    ['too far out for single precision', 100_000, 16],
+    ['with samples closer than single precision resolves', 8000, 0.05],
+  ])('leaves a grid %s to the TypeScript path', async (_name, offset, half) => {
+    const part = generateCubeMesh(half);
+    const moved = { ...part, positions: part.positions.map((value) => value + offset) };
+    const bounds: Bounds = { min: [offset - half, offset - half, offset - half], max: [offset + half, offset + half, offset + half] };
+    const run = { ...request(DEFAULT_PARAMS, moved, 72), bounds };
+    // Compared outside `expect`, which would print a mesh for minutes on failure.
+    expect(await engine(1).generate(run, () => {}) === null).toBe(true);
+    expect(await engine(1).sampleSigns(run, () => {}) === null).toBe(true);
+  });
+
+  it.each(LATTICES)('caps a tile of solid shell on the grid face for %s', (latticeType) => {
+    const params = { ...DEFAULT_PARAMS, latticeType, shellThickness: 15 };
+    const config = encodeScene(params, 0, { kind: 'shape', shape: 'sphere', sphereRadius: 25 }, []);
+    const cells: Vec3 = [31, 31, 31];
+    const frame = new Float64Array([18, 0, 0, 0.05, 0, 0, 0, 0.05, 0, 0, 0, 0.05]);
+    // A new instance has evaluated nothing yet; one that has must not reuse it.
+    const used = new LatticeKernel(kernelModule);
+    const elsewhere = used.createScene(encodeScene({ ...params, cellSize: 5 }, 0, { kind: 'shape', shape: 'sphere', sphereRadius: 25 }, []));
+    used.extractTile(elsewhere, gridFrame(sampleShapeBounds('sphere', 25, 4), cells), { grid: cells, origin: [0, 0, 0], cells });
+    const [first, second] = [new LatticeKernel(kernelModule), used].map((instance) => (
+      instance.extractTile(instance.createScene(config), frame, { grid: cells, origin: [0, 0, 0], cells })
+    ));
+    expect(first.triCount).toBeGreaterThan(0);
+    expect(analyzeTopology(first)).toMatchObject({ boundaryEdges: 0, nonManifoldEdges: 0 });
+    expect(signedVolume(first)).toBeGreaterThan((29 * 0.05) ** 3);
+    expect(signedVolume(first)).toBeLessThan((31 * 0.05) ** 3);
+    // Not `toEqual`, which takes half a minute to print two meshes that differ.
+    expect(second.positions.every((value, i) => value === first.positions[i])).toBe(true);
+  });
+
   it('produces the same bytes for any number of workers', async () => {
     const params = { ...DEFAULT_PARAMS, latticeType: 'voronoi' as const };
     const mesh = generateSphereMesh(12, 24);
@@ -228,6 +329,14 @@ describe('kernel extraction', () => {
 });
 
 describe('kernel census', () => {
+  it('measures the same volumes far from the origin as at it', () => {
+    const cube = (size: number, at: Vec3) => Array.from(generateCubeMesh(size).positions, (value, i) => value + at[i % 3]);
+    const positions = new Float32Array([...cube(100, [1001, 1002, 1003]), ...cube(1, [1076, 1077, 1078])]);
+    const triCount = positions.length / 9;
+    expect(Array.from(measureCensus(positions, triCount).volumes)).toEqual([1_000_000, 1]);
+    expect(Array.from(kernel.census(positions, triCount).volumes)).toEqual([1_000_000, 1]);
+  });
+
   it.each([
     ['a closed mesh', generateSphereMesh(12, 24).positions],
     ['a mesh missing triangles', generateSphereMesh(12, 24).positions.slice(9 * 7)],

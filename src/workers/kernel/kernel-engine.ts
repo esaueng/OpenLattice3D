@@ -3,7 +3,7 @@
 import { compileKernel, LatticeKernel } from './kernel';
 import { subsetSoup } from './mesh-distance';
 import { KernelPool, mergeKernelSigns, mergeKernelTiles, type KernelWorkerLike } from './kernel-pool';
-import { encodeScene, gridFrame, kernelSupports, type KernelObject } from './scene';
+import { encodeScene, gridFrame, kernelResolves, kernelSupports, type KernelObject } from './scene';
 import type { KernelRun, PackedMesh } from './tile-messages';
 import type { Vec3 } from '../../geometry/vec3';
 import type { LatticeParams } from '../../types/project';
@@ -100,7 +100,7 @@ export class KernelEngine {
     onProgress: (completed: number, total: number) => void,
   ) {
     const latest = ++this.latest;
-    if (!kernelSupports(request.params)) return null;
+    if (!kernelSupports(request.params) || !kernelResolves(request.bounds, request.gridCells)) return null;
     const module = await (this.module ??= this.compile());
     if (latest !== this.latest || this.disposed) throw new Error('Cancelled');
     if (!module) return null;

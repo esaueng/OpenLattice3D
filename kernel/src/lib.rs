@@ -21,7 +21,6 @@ use tile::{Place, Tile};
 struct State {
     tile: Tile,
     blobs: Vec<Vec<u128>>,
-    plane: Vec<f32>,
     census: Vec<f64>,
     near: u32,
 }
@@ -29,7 +28,7 @@ static mut STATE: Option<State> = None;
 
 fn state() -> &'static mut State {
     // SAFETY: a worker runs one call at a time and the module has no threads.
-    unsafe { (*(&raw mut STATE)).get_or_insert_with(|| State { tile: Tile::new(), blobs: Vec::new(), plane: Vec::new(), census: Vec::new(), near: 0 }) }
+    unsafe { (*(&raw mut STATE)).get_or_insert_with(|| State { tile: Tile::new(), blobs: Vec::new(), census: Vec::new(), near: 0 }) }
 }
 
 /// Reserve 16-byte aligned memory for the caller to fill.
@@ -87,7 +86,7 @@ unsafe fn frame(f: *const f64) -> Frame {
 unsafe fn tile_place(frame_ptr: *const f64, place: *const i32) -> Place {
     let p = core::slice::from_raw_parts(place, 9);
     let count = [p[6], p[7], p[8]].map(|c| (c as usize + 1).clamp(2, scene::N));
-    Place { frame: frame(frame_ptr), grid: [p[0], p[1], p[2]], origin: [p[3], p[4], p[5]], count, seal: true }
+    Place { frame: frame(frame_ptr), grid: [p[0], p[1], p[2]], origin: [p[3], p[4], p[5]], count }
 }
 
 /// Extract the cells `origin .. origin + cells` of a grid. `place` is nine
@@ -118,23 +117,6 @@ pub unsafe extern "C" fn mesh_distance(mesh: *const u8, x: f64, y: f64, z: f64, 
         Some(m) => m.measure_exact([x, y, z], &mut state().near, signed != 0),
         None => f64::NAN,
     }
-}
-
-/// Field values on rows `from .. to` of a plane `width` samples wide, exact
-/// wherever they are within `band` mm of the surface.
-#[no_mangle]
-pub unsafe extern "C" fn plane_sample(scene: *const Scene, frame_ptr: *const f64, width: usize, from: usize, to: usize, band: f32) -> *const f32 {
-    let state = state();
-    state.plane.resize(width * (to - from), 0.0);
-    let frame = frame(frame_ptr);
-    for j in (from..to).step_by(scene::N) {
-        for i in (0..width).step_by(scene::N) {
-            let count = [(width - i).min(scene::N), (to - j).min(scene::N), 1];
-            let place = Place { frame, grid: [0; 3], origin: [i as i32, j as i32, 0], count, seal: false };
-            state.tile.plane(&*scene, &place, band, &mut state.plane[(j - from) * width + i..], width);
-        }
-    }
-    state.plane.as_ptr()
 }
 
 /// Edge and component census of a triangle soup: boundary edges, non-manifold

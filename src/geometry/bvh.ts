@@ -778,7 +778,8 @@ export class MeshBVH implements MeshDistance {
   /**
    * Allocation-free nearest-triangle search. Returns the squared distance and
    * leaves the closest point and its barycentrics in bestScratch and the
-   * triangle in bestTri.
+   * triangle in bestTri. Of equally near triangles the lowest index wins, here
+   * and in the kernel: on an open mesh the choice can decide the sign.
    */
   private nearest(px: number, py: number, pz: number): number {
     let bestDistSq = Infinity;
@@ -789,7 +790,7 @@ export class MeshBVH implements MeshDistance {
 
     while (stackSize > 0) {
       const node = this.stack[--stackSize];
-      if (aabbDistSq(px, py, pz, node, this.nodeMin, this.nodeMax) >= bestDistSq) continue;
+      if (aabbDistSq(px, py, pz, node, this.nodeMin, this.nodeMax) > bestDistSq) continue;
 
       const leafCount = this.count[node];
       const first = this.leftFirst[node];
@@ -807,7 +808,7 @@ export class MeshBVH implements MeshDistance {
             this.triBC,
             this.closestScratch
           );
-          if (dSq < bestDistSq) {
+          if (dSq < bestDistSq || (dSq === bestDistSq && triIndex < bestTri)) {
             bestDistSq = dSq;
             best.set(this.closestScratch);
             bestTri = triIndex;
@@ -819,11 +820,11 @@ export class MeshBVH implements MeshDistance {
         const leftDist = aabbDistSq(px, py, pz, left, this.nodeMin, this.nodeMax);
         const rightDist = aabbDistSq(px, py, pz, right, this.nodeMin, this.nodeMax);
         if (leftDist < rightDist) {
-          if (rightDist < bestDistSq) this.stack[stackSize++] = right;
-          if (leftDist < bestDistSq) this.stack[stackSize++] = left;
+          if (rightDist <= bestDistSq) this.stack[stackSize++] = right;
+          if (leftDist <= bestDistSq) this.stack[stackSize++] = left;
         } else {
-          if (leftDist < bestDistSq) this.stack[stackSize++] = left;
-          if (rightDist < bestDistSq) this.stack[stackSize++] = right;
+          if (leftDist <= bestDistSq) this.stack[stackSize++] = left;
+          if (rightDist <= bestDistSq) this.stack[stackSize++] = right;
         }
       }
     }

@@ -18,7 +18,6 @@ interface KernelExports {
   tile_extract(scene: number, frame: number, place: number): number;
   tile_signs(scene: number, frame: number, place: number): number;
   tile_output(which: number): number;
-  plane_sample(scene: number, frame: number, width: number, from: number, to: number, band: number): number;
 }
 
 /** Cells per axis of one kernel tile: 32 samples, so rows are single machine words. */
@@ -150,15 +149,6 @@ export class LatticeKernel {
     this.setTile(frame, place);
     const pointer = this.wasm.tile_signs(scene, this.frame, this.place) >>> 0;
     return new Uint32Array(this.wasm.memory.buffer, pointer, KERNEL_TILE_SAMPLES ** 2).slice();
-  }
-
-  /**
-   * Field values on rows `from .. to` of a plane, in mm and negative inside.
-   * Exact wherever |value| <= `band`; beyond that only the sign is meaningful.
-   */
-  samplePlane(scene: number, frame: Float64Array, width: number, from: number, to: number, band: number): Float32Array {
-    new Float64Array(this.wasm.memory.buffer, this.frame, 12).set(frame);
-    return this.floats(this.wasm.plane_sample(scene, this.frame, width, from, to, band), width * (to - from));
   }
 
   /** Edge defects and components, by the same rules as mesh-topology.ts. */

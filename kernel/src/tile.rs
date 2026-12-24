@@ -44,7 +44,13 @@ pub struct Place {
     pub origin: [i32; 3],
     /// Samples per axis, at most `N`.
     pub count: [usize; 3],
-    pub seal: bool,
+}
+impl Place {
+    /// Centre of a full tile; a partial one lies within the same reach of it.
+    fn middle(&self) -> [f64; 3] {
+        let [i, j, l] = self.origin.map(|o| o as f64 + 15.5);
+        self.frame.at(i, j, l)
+    }
 }
 
 struct Work<'a> {
@@ -94,7 +100,7 @@ impl Tile {
         }
         self.settle(&w);
         self.cross(&w);
-        self.polygonise(p, step);
+        self.polygonise(p);
         self.triangles.len() / 3
     }
 
@@ -106,35 +112,17 @@ impl Tile {
         &self.inside
     }
 
-    /// Field values on a plane tile; exact wherever |value| is below `band`.
-    pub fn plane(&mut self, s: &Scene, p: &Place, band: f32, out: &mut [f32], stride: usize) {
-        let mut w = Work::new(s, p, 0.0);
-        w.sure = band;
-        self.classify(&w);
-        self.settle(&w);
-        for j in 0..p.count[1] {
-            for i in 0..p.count[0] {
-                out[j * stride + i] = self.value[j * N + i];
-            }
-        }
-    }
-
     fn block_at(p: &Place, b: [usize; 3]) -> [f64; 3] {
-        let l = if p.count[2] == 1 { 0.0 } else { b[2] as f64 * 4.0 + 1.5 };
-        p.frame.at(p.origin[0] as f64 + b[0] as f64 * 4.0 + 1.5, p.origin[1] as f64 + b[1] as f64 * 4.0 + 1.5, p.origin[2] as f64 + l)
+        let at = |a: usize| p.origin[a] as f64 + b[a] as f64 * 4.0 + 1.5;
+        p.frame.at(at(0), at(1), at(2))
     }
 
     /// Bound every sample. Returns false when nothing in the tile can cross.
     fn classify(&mut self, w: &Work) -> bool {
         let (s, p) = (w.s, w.p);
         let all = !0u32 >> (N - p.count[0]);
-        let flat = p.count[2] == 1;
-        let mid = p.frame.at(
-            p.origin[0] as f64 + 15.5,
-            p.origin[1] as f64 + 15.5,
-            p.origin[2] as f64 + if flat { 0.0 } else { 15.5 },
-        );
-        let reach = w.radius(15.5, 15.5, if flat { 0.0 } else { 15.5 });
+        let mid = p.middle();
+        let reach = w.radius(15.5, 15.5, 15.5);
         let meshes = [s.mesh.as_ref(), s.keep_in.as_ref(), s.keep_out.as_ref()];
         let mut around = [Span::between(splat(0.0), splat(0.0)); 3];
         // Hints must name triangles of this scene's meshes.
@@ -160,12 +148,17 @@ impl Tile {
         let mut deep = false;
         let f = bounds(around);
         if lanes(f.lo)[0] > w.sure {
-            self.fill(p, all, false, lanes(f.lo)[0]);
+            self.fill(p, 0);
             return false;
         }
         if w.holes.is_empty() && lanes(f.hi)[0] < -w.sure {
-            self.fill(p, all, true, lanes(f.hi)[0]);
-            return p.seal && w.on_grid_face();
+            self.fill(p, all);
+            let capped = w.on_grid_face();
+            if capped {
+                // Sealing evaluates the samples behind the cap.
+                self.tables.fill(s, &p.frame, p.origin);
+            }
+            return capped;
         }
         if s.keep_in.is_none() && s.keep_out.is_none() && lanes(around[0].hi)[0] < -s.settled_depth(w.radius(4.0, 0.0, 0.0)) {
             deep = true;
@@ -177,7 +170,7 @@ impl Tile {
         let nb = [p.count[0].div_ceil(4), p.count[1].div_ceil(4), p.count[2].div_ceil(4)];
         let mut verdict = [0u8; G * G * G];
         if !deep {
-            let r = w.radius(1.5, 1.5, if flat { 0.0 } else { 1.5 });
+            let r = w.radius(1.5, 1.5, 1.5);
             for bl in 0..nb[2] {
                 for bj in 0..nb[1] {
                     for bi in 0..nb[0] {
@@ -258,14 +251,6 @@ impl Tile {
                     exact |= (i32x4_bitmask(f.ex) as u32) << (g * 4);
                     open |= (!i32x4_bitmask(known) as u32 & 15) << (g * 4);
                 }
-                if flat {
-                    for g in 0..nb[0] {
-                        if need >> g & 1 == 0 {
-                            let v = splat(if blocks[g] == 1 { w.sure } else { -w.sure });
-                            store(&mut self.value, row * N + g * 4, v);
-                        }
-                    }
-                }
                 self.inside[row] = inside & all;
                 self.exact[row] = exact;
                 self.open[row] = open & all;
@@ -274,15 +259,13 @@ impl Tile {
         true
     }
 
-    fn fill(&mut self, p: &Place, all: u32, inside: bool, v: f32) {
-        if p.count[2] == 1 {
-            self.value[..N * N].fill(v);
-        }
+    /// Give every row the same samples `inside`, with no values yet.
+    fn fill(&mut self, p: &Place, inside: u32) {
         self.lattice_done.fill(0);
         for l in 0..p.count[2] {
             for j in 0..p.count[1] {
                 let row = l * N + j;
-                self.inside[row] = if inside { all } else { 0 };
+                self.inside[row] = inside;
                 self.exact[row] = 0;
                 self.open[row] = 0;
             }
@@ -373,26 +356,24 @@ impl Tile {
         let p = w.p;
         let [ni, nj, nl] = p.count;
         let all = !0u32 >> (N - ni);
-        if p.seal {
-            let mut ends = 0u32;
-            if p.origin[0] == 0 {
-                ends |= 1;
-            }
-            if p.origin[0] + ni as i32 - 1 == p.grid[0] {
-                ends |= 1 << (ni - 1);
-            }
-            for l in 0..nl {
-                for j in 0..nj {
-                    let (gj, gl) = (p.origin[1] + j as i32, p.origin[2] + l as i32);
-                    let face = gj == 0 || gj == p.grid[1] || gl == 0 || gl == p.grid[2];
-                    let row = l * N + j;
-                    let mut cut = self.inside[row] & if face { all } else { ends };
-                    self.inside[row] &= !cut;
-                    self.exact[row] |= cut;
-                    while cut != 0 {
-                        self.value[row * N + cut.trailing_zeros() as usize] = 1.0;
-                        cut &= cut - 1;
-                    }
+        let mut ends = 0u32;
+        if p.origin[0] == 0 {
+            ends |= 1;
+        }
+        if p.origin[0] + ni as i32 - 1 == p.grid[0] {
+            ends |= 1 << (ni - 1);
+        }
+        for l in 0..nl {
+            for j in 0..nj {
+                let (gj, gl) = (p.origin[1] + j as i32, p.origin[2] + l as i32);
+                let face = gj == 0 || gj == p.grid[1] || gl == 0 || gl == p.grid[2];
+                let row = l * N + j;
+                let mut cut = self.inside[row] & if face { all } else { ends };
+                self.inside[row] &= !cut;
+                self.exact[row] |= cut;
+                while cut != 0 {
+                    self.value[row * N + cut.trailing_zeros() as usize] = 1.0;
+                    cut &= cut - 1;
                 }
             }
         }
@@ -425,11 +406,9 @@ impl Tile {
         }
     }
 
-    fn polygonise(&mut self, p: &Place, step: [f64; 3]) {
+    fn polygonise(&mut self, p: &Place) {
         let [ni, nj, nl] = p.count;
         let f = &p.frame;
-        let far = |k: usize| f.o[k].abs() + p.grid[0] as f64 * f.u[k].abs() + p.grid[1] as f64 * f.v[k].abs() + p.grid[2] as f64 * f.w[k].abs();
-        let coarse = far(0).max(far(1)).max(far(2)) * f32::EPSILON as f64;
         let strides = [1usize, N, N * N];
         for l in 0..nl {
             for j in 0..nj {
@@ -439,17 +418,19 @@ impl Tile {
                     self.first[a][row] = (self.vertices.len() / 3) as u32;
                     let dir = [f.u, f.v, f.w][a];
                     // Keep crossings off the grid points, so no two coincide.
-                    let least = (4.0 * coarse / step[a]).clamp(1.0 / 4096.0, 0.25) as f32;
+                    const LEAST: f32 = 1.0 / 4096.0;
                     let mut mask = self.edges[a][row];
                     while mask != 0 {
                         let i = mask.trailing_zeros() as usize;
                         mask &= mask - 1;
                         let at = row * N + i;
                         let (va, vb) = (self.value[at], self.value[at + strides[a]]);
-                        let t = (va / (va - vb)).clamp(least, 1.0 - least) as f64;
+                        let t = (va / (va - vb)).clamp(LEAST, 1.0 - LEAST) as f64;
                         let o = f.at((p.origin[0] + i as i32) as f64, gj, gl);
+                        let to = [(1, 0, 0), (0, 1, 0), (0, 0, 1)][a];
+                        let end = f.at((p.origin[0] + i as i32 + to.0) as f64, gj + to.1 as f64, gl + to.2 as f64);
                         for k in 0..3 {
-                            self.vertices.push((o[k] + t * dir[k]) as f32);
+                            self.vertices.push(between(o[k] + t * dir[k], o[k], end[k]));
                         }
                     }
                 }
@@ -525,6 +506,14 @@ fn q_noise(p: &Place) -> f32 {
     ((size(0) + size(1) + size(2)) * 2e-6) as f32
 }
 
+/// Round `x` to single precision without reaching either end of its edge. This
+/// moves it by at most one f32 step, which the caller keeps below tolerance.
+fn between(x: f64, from: f64, to: f64) -> f32 {
+    let (lo, hi) = (from.min(to) as f32, from.max(to) as f32);
+    let x = x as f32;
+    if lo == hi { x } else { x.max(lo.next_up()).min(hi.next_down()) }
+}
+
 fn len(a: [f64; 3]) -> f64 {
     (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
 }
@@ -532,17 +521,13 @@ fn len(a: [f64; 3]) -> f64 {
 impl Work<'_> {
     fn new<'a>(s: &'a Scene, p: &'a Place, snap: f32) -> Work<'a> {
         let mut w = Work { s, p, holes: Vec::new(), spread: [splat(0.0); 16], snap, sure: snap.max(1e-5) };
-        let flat = p.count[2] == 1;
         for l in 0..4 {
             for j in 0..4 {
-                let z = if flat { 0.0 } else { l as f64 - 1.5 };
-                w.spread[j + 4 * l] = from(core::array::from_fn(|i| w.radius(i as f64 - 1.5, j as f64 - 1.5, z)));
+                w.spread[j + 4 * l] = from(core::array::from_fn(|i| w.radius(i as f64 - 1.5, j as f64 - 1.5, l as f64 - 1.5)));
             }
         }
         if s.has_holes() {
-            let l = if flat { 0.0 } else { 15.5 };
-            let mid = p.frame.at(p.origin[0] as f64 + 15.5, p.origin[1] as f64 + 15.5, p.origin[2] as f64 + l);
-            w.holes = s.holes_near(mid, w.radius(15.5, 15.5, l) as f64);
+            w.holes = s.holes_near(p.middle(), w.radius(15.5, 15.5, 15.5) as f64);
         }
         w
     }

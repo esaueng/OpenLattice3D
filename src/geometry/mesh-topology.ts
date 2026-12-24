@@ -158,17 +158,23 @@ export interface MeshCensus {
   volumes: ArrayLike<number>;
 }
 
-/** Signed volume enclosed by a set of triangles (divergence theorem). */
+/**
+ * Signed volume enclosed by a set of triangles (divergence theorem). Measured
+ * from the set's own first corner, so that rounding does not grow with the
+ * distance from the origin, and in index order, as the kernel does.
+ */
 function signedVolumeOf(positions: Float32Array, triangles: number[]): number {
+  const ordered = [...triangles].sort((a, b) => a - b);
+  const [x, y, z] = positions.subarray(ordered[0] * 9, ordered[0] * 9 + 3);
   let volume = 0;
-  for (const triangle of triangles) {
+  for (const triangle of ordered) {
     const o = triangle * 9;
-    const ax = positions[o], ay = positions[o + 1], az = positions[o + 2];
-    const bx = positions[o + 3], by = positions[o + 4], bz = positions[o + 5];
-    const cx = positions[o + 6], cy = positions[o + 7], cz = positions[o + 8];
-    volume += (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6;
+    const ax = positions[o] - x, ay = positions[o + 1] - y, az = positions[o + 2] - z;
+    const bx = positions[o + 3] - x, by = positions[o + 4] - y, bz = positions[o + 5] - z;
+    const cx = positions[o + 6] - x, cy = positions[o + 7] - y, cz = positions[o + 8] - z;
+    volume += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
   }
-  return volume;
+  return volume / 6;
 }
 
 export function measureCensus(positions: Float32Array, triCount: number): MeshCensus {
