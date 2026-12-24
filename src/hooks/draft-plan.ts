@@ -3,7 +3,7 @@
 import { isPerforatedBand, perforationGeometry } from '../geometry/perforation';
 import type { LatticeParams } from '../types/project';
 import type { ModelExtents } from '../utils/model-summary';
-import { resolvedFeature, sampledSpanMm } from '../utils/preflight';
+import { gridForResolution, resolvedFeature, sampledSpanMm } from '../utils/preflight';
 
 /** Voxels across the thinnest feature below which it breaks up in a draft. */
 const MINIMUM_VOXELS_PER_FEATURE = 1.35;
@@ -36,6 +36,31 @@ export function draftRange(params: LatticeParams, extents: ModelExtents | null):
   const min = Math.max(COARSEST_DRAFT, Math.ceil(voxelsPerFeature * MINIMUM_VOXELS_PER_FEATURE));
   if (min > FINEST_DRAFT) return null;
   return { min, max: Math.max(min, Math.min(FINEST_DRAFT, Math.ceil(voxelsPerFeature * AMPLE_VOXELS_PER_FEATURE))) };
+}
+
+export interface DraftPlan {
+  params: LatticeParams;
+  range: DraftRange;
+  /** The full run will remove thin features that this draft still shows. */
+  keepsThinFeatures: boolean;
+}
+
+/**
+ * What to run for a draft of these settings, or null when none could show them.
+ * What a removal of thin features leaves depends on the grid too much for a
+ * coarser one to predict, so it is drafted on the full run's own grid or left out.
+ */
+export function planDraft(params: LatticeParams, extents: ModelExtents | null): DraftPlan | null {
+  const grid = gridForResolution(params.exportResolution);
+  // The worker skips the removal on a coarser grid than this.
+  const removes = params.thinSectionFilter > 0 && sampledSpanMm(params, extents) / grid <= params.thinSectionFilter / 2;
+  if (removes && grid <= FINEST_DRAFT) return { params, range: { min: grid, max: grid }, keepsThinFeatures: false };
+  const range = draftRange(params, extents);
+  return range && {
+    params: params.thinSectionFilter > 0 ? { ...params, thinSectionFilter: 0 } : params,
+    range,
+    keepsThinFeatures: removes,
+  };
 }
 
 /** A draft must not promise more than the full run will deliver, but it always holds its walls together. */

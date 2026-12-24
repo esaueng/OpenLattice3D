@@ -12,13 +12,15 @@ export type StageMesh =
   | { kind: 'result'; mesh: MarchingCubesResult; validation: ValidationResult | null; pinned: boolean; matches: boolean }
   | { kind: 'draft'; mesh: MarchingCubesResult; draft: Draft; matches: boolean }
   /** No lattice to show yet, or none that can be drafted. */
-  | { kind: 'solid'; problem: DraftProblem | null };
+  | { kind: 'solid' };
 
 export interface StageState {
   /** Null without a part. */
   shown: StageMesh | null;
   /** A draft of the current settings is being made. */
   drafting: boolean;
+  /** Why the current settings have no draft, unless what is shown has their shape anyway. */
+  problem: DraftProblem | null;
 }
 
 /** Which mesh the stage shows: the pinned run, else a mesh of the current shape, else the nearest older one. */
@@ -46,7 +48,7 @@ export function useStageMesh(): StageState {
   return useMemo(() => {
     const inputs = selectGenerationInputs(slice);
     const modelKey = modelKeyFor(inputs);
-    if (!modelKey) return { shown: null, drafting: false };
+    if (!modelKey) return { shown: null, drafting: false, problem: null };
     const key = shapeKeyFor(inputs);
     const drafting = pendingKey !== null;
     const usable = draft?.modelKey === modelKey ? draft : null;
@@ -67,8 +69,8 @@ export function useStageMesh(): StageState {
     } else if (usable && !failed) {
       shown = { kind: 'draft', mesh: usable.mesh, draft: usable, matches: usable.key === key };
     } else {
-      shown = result ?? { kind: 'solid', problem: failed };
+      shown = result ?? { kind: 'solid' };
     }
-    return { shown, drafting };
+    return { shown, drafting, problem: shown.kind === 'result' && shown.matches ? null : failed };
   }, [draft, pendingKey, pinnedRun, problem, resultMesh, resultSnapshot, showPinnedRun, slice, validation]);
 }

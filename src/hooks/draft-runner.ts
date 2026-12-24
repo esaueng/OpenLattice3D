@@ -26,6 +26,7 @@ export interface DraftJob {
   /** Jobs that cost about the same per voxel share what was measured. */
   costKey: string;
   range: DraftRange;
+  keepsThinFeatures: boolean;
   /** Builds the message now, not when the job was queued: buffers are copied for each run. */
   message: (resolution: number) => { message: WorkerMessage; transfer: Transferable[] };
 }

@@ -553,8 +553,12 @@ describe('imported mesh fixes', () => {
     useStore.getState().setOriginalMesh(mesh, analyzeMesh(mesh), 'inch.stl');
     useStore.getState().toggleKeepOut(2);
     useStore.getState().setResultMesh(mesh);
+    useStore.getState().pinCurrentResult();
+    useStore.getState().setShowPinnedRun(true);
     useStore.getState().scaleOriginalMesh(25.4);
     const state = useStore.getState();
+    // It would be shown on, and measured against, a part of another size.
+    expect(state).toMatchObject({ pinnedRun: null, showPinnedRun: false });
     expect(state.meshInfo?.boundingBox.max[0]).toBeCloseTo(12.7, 5);
     expect(state.meshInfo?.volumeMm3).toBeCloseTo(25.4 ** 3, 1);
     expect(state.keepOutTris.has(2)).toBe(true);

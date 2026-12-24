@@ -60,6 +60,7 @@ function job(key: string, extra: Partial<DraftJob> = {}): DraftJob {
     modelKey: 'part',
     costKey: 'gyroid',
     range: { min: 50, max: 200 },
+    keepsThinFeatures: false,
     message: (resolution) => ({ message: { type: 'generate', resolution, meshKey: key } as unknown as WorkerMessage, transfer: [] }),
     ...extra,
   };

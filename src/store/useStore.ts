@@ -728,7 +728,8 @@ export const useStore = create<AppState>((set, get) => ({
     },
   }),
 
-  setSelectionMode: (mode) => set({ selectionMode: mode }),
+  // Marking works on the part itself, which the comparison does not show.
+  setSelectionMode: (mode) => set(mode === 'none' ? { selectionMode: mode } : { selectionMode: mode, comparing: false }),
 
   scaleOriginalMesh: (factor) => set((s) => {
     if (!s.originalMesh || !Number.isFinite(factor) || factor <= 0 || factor === 1) return {};
@@ -744,6 +745,9 @@ export const useStore = create<AppState>((set, get) => ({
       resultSnapshot: null,
       validation: null,
       viewerCameraState: null,
+      // A run of the part at its old size cannot be shown on, or measured against, this one.
+      pinnedRun: null,
+      showPinnedRun: false,
     };
   }),
 

@@ -160,4 +160,3 @@ function showChecks(): void {
   target.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
   target.focus({ preventScroll: true });
 }
-

@@ -23,12 +23,14 @@ positive outside, and are extracted at iso-value zero.
 Live drafts and the comparison's tiles are runs of the same worker at a lower
 resolution, leased from the same `GenerationEngine`:
 
-- `useLiveDraft` watches the store and hands the wanted shape to `DraftRunner`,
+- `live-drafts` watches the store and hands the wanted shape to `DraftRunner`,
   which runs one draft at a time, always towards the newest settings, and a finer
   one once they rest. `draft-plan` picks the resolution: fine enough that the
   thinnest wall holds together, as fine as the last run's time allows, and never
-  finer than the full run would be. `shape-key` names a shape by the settings that
-  change it, so a draft or an older result is recognised when they come back.
+  finer than the full run would be. A removal of thin features is drafted on the
+  full run's own grid or, where that is too fine, left out and said so. `shape-key`
+  names a shape by the settings that change it, so a draft or an older result is
+  recognised when they come back.
 - `useCompareTiles` drafts the part in all twelve lattices, each with the settings
   `switchLatticeType` would give it.
 - Drafts live in `useDraft`. They are never exported, validated or saved, and do

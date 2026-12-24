@@ -254,7 +254,7 @@ src/
     panel/                  # The settings panel, its checks, exports and next action
   hooks/
     useLatticeGeneration.ts # Worker lifecycle for generation + validation
-    useLiveDraft.ts         # Coarse lattice of the current settings (draft-runner.ts, draft-plan.ts)
+    live-drafts.ts          # Coarse lattice of the current settings (draft-runner.ts, draft-plan.ts)
     useCompareTiles.ts      # The part in all twelve lattices
     useWorkspaceHotkeys.ts  # Keyboard shortcuts
     useModelImport.tsx      # Part, project and sample intake

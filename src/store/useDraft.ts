@@ -13,6 +13,8 @@ export interface Draft {
   resolution: number;
   /** The finest a draft could be at the detail chosen then. */
   finest: number;
+  /** Still shows thin features that a full run will remove. */
+  keepsThinFeatures: boolean;
   /** Arrives a moment later, once the settings rest. */
   topology: MeshTopology | null;
 }

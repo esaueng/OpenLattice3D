@@ -4,7 +4,7 @@ import { shapeParams } from '../store/shape-key';
 import { createBackendGeometryBuffers, type BackendGeometryBuffers } from '../utils/browser-features';
 import { meshKeyFor } from '../utils/mesh-key';
 import type { WorkerMessage } from '../workers/lattice-worker';
-import type { DraftRange } from './draft-plan';
+import type { DraftPlan } from './draft-plan';
 import type { DraftJob } from './draft-runner';
 
 /** Shared memory can serve every draft of a mesh; otherwise each run takes its own copy. */
@@ -19,13 +19,15 @@ function buffersFor(mesh: TriangleMesh): BackendGeometryBuffers {
 }
 
 /** A coarse run of these inputs; also used for the comparison's tiles. */
-export function draftJob(inputs: GenerationInputs, key: string, modelKey: string, range: DraftRange): DraftJob {
-  const { originalMesh, keepOutTris, keepInTris, params } = inputs;
+export function draftJob(inputs: GenerationInputs, key: string, modelKey: string, plan: DraftPlan): DraftJob {
+  const { originalMesh, keepOutTris, keepInTris } = inputs;
+  const { params, range, keepsThinFeatures } = plan;
   return {
     key,
     modelKey,
-    costKey: `${modelKey}|${params.latticeType}|${params.surfaceOnly}|${params.noShell}`,
+    costKey: `${modelKey}|${params.latticeType}|${params.surfaceOnly}|${params.noShell}|${params.thinSectionFilter > 0}`,
     range,
+    keepsThinFeatures,
     message: (resolution) => {
       const message: WorkerMessage = {
         type: 'generate',

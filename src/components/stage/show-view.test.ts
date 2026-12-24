@@ -16,6 +16,15 @@ describe('choosing a view', () => {
     expect(useStore.getState()).toMatchObject({ comparing: false, viewMode: 'xray' });
   });
 
+  it('gives way to marking faces and placing holes, which need the part on the stage', () => {
+    showView('compare');
+    useStore.getState().setSelectionMode('place_hole');
+    expect(useStore.getState()).toMatchObject({ comparing: false, selectionMode: 'place_hole' });
+    showView('compare');
+    useStore.getState().setSelectionMode('none');
+    expect(useStore.getState().comparing).toBe(true);
+  });
+
   it('does not open the comparison while a run needs the worker', () => {
     useStore.getState().setGenerating(true);
     useStore.getState().setSelectionMode('keep_in');

@@ -27,7 +27,6 @@ describe('shape key', () => {
     ['the process', { processPreset: 'FDM' }],
     ['the tolerance', { toleranceMm: 0.05 }],
     ['the density', { materialDensityGPerCm3: 2.7 }],
-    ['removal of thin features, which drafts leave out', { thinSectionFilter: 0.8 }],
     ['the strength of a gradient that is off', { gradientStrength: 0.9 }],
     ['escape holes that are off', { escapeHoleDiameter: 9, escapeHoleCount: 4 }],
     ['the solid depth without marked faces', { keepInDepth: 6 }],
@@ -40,6 +39,7 @@ describe('shape key', () => {
     ['the lattice', { latticeType: 'bcc' }],
     ['the rotation', { latticeRotationDeg: [0, 0, 45] }],
     ['a gradient', { gradientEnabled: true }],
+    ['removal of thin features', { thinSectionFilter: 0.8 }],
     ['escape holes', { escapeHoles: true }],
     ['the seed', {}, { generationSeed: 8 }],
     ['the part', {}, { sampleShape: 'cube' }],
@@ -53,6 +53,8 @@ describe('shape key', () => {
     expect(key({ keepInDepth: 6 }, marked)).not.toBe(key({}, marked));
     expect(key({ escapeHoles: true, escapeHoleDiameter: 9 })).not.toBe(key({ escapeHoles: true }));
     expect(key({ gradientEnabled: true, gradientStrength: 0.9 })).not.toBe(key({ gradientEnabled: true }));
+    // Whether thin features can be removed depends on the detail.
+    expect(key({ thinSectionFilter: 0.8, exportResolution: 9 })).not.toBe(key({ thinSectionFilter: 0.8 }));
   });
 
   it('does not depend on the order faces were marked in', () => {

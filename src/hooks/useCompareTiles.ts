@@ -9,7 +9,7 @@ import { switchLatticeType, useStore } from '../store/useStore';
 import type { LatticeParams, LatticeType } from '../types/project';
 import { modelExtents } from '../utils/model-summary';
 import { draftJob } from './draft-job';
-import { clampToRange, draftRange } from './draft-plan';
+import { clampToRange, planDraft } from './draft-plan';
 import type { GenerationEngine } from './generation-engine';
 import { GenerationWorkerController, type GenerationResultResponse } from './generation-worker-controller';
 import { meshFinisher, type MeshTopology } from './mesh-finisher';
@@ -90,8 +90,8 @@ export function useCompareTiles(engine: GenerationEngine): CompareTile[] {
         store(type, { key, mesh: null, volumeMm3: 0, topology: null, problem });
         next();
       };
-      const range = draftRange(params, extents);
-      if (!range) {
+      const plan = planDraft(params, extents);
+      if (!plan) {
         fail('Walls too thin to preview');
         return;
       }
@@ -117,8 +117,8 @@ export function useCompareTiles(engine: GenerationEngine): CompareTile[] {
         next();
       };
       try {
-        const { message, transfer } = draftJob({ ...inputs, params }, key, modelKey, range)
-          .message(clampToRange(TILE_RESOLUTION, range));
+        const { message, transfer } = draftJob(inputs, key, modelKey, plan)
+          .message(clampToRange(TILE_RESOLUTION, plan.range));
         controller.start(engine.lease(), {
           onProgress: () => undefined,
           onResult: (result) => void finish(result),

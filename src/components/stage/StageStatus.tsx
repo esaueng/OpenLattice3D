@@ -13,12 +13,13 @@ const PROBLEMS: Record<DraftProblem, string> = {
 };
 
 export function StageStatus() {
-  const { shown, drafting } = useStageMesh();
+  const { shown, drafting, problem } = useStageMesh();
   const selectionMode = useStore((s) => s.selectionMode);
   const sessionRestored = useStore((s) => s.sessionRestored);
   const restoredPart = useStore((s) => s.sampleShape !== null);
   const hasResult = useStore((s) => s.resultMesh !== null);
-  const problem = shown?.kind === 'solid' ? shown.problem : null;
+  const limit = useStore((s) => s.params.thinSectionFilter);
+  const keepsThinFeatures = shown?.kind === 'draft' && shown.matches && shown.draft.keepsThinFeatures;
   const marking = selectionMode !== 'none';
 
   useEffect(() => {
@@ -29,6 +30,7 @@ export function StageStatus() {
     <div className="stage-status">
       <div role="status">
         {!marking && problem && <p>{PROBLEMS[problem]}</p>}
+        {!marking && keepsThinFeatures && <p>This draft still has features under {limit} mm. Generate full detail to remove them.</p>}
         {!marking && shown?.kind === 'result' && shown.pinned && <p>This is the pinned run.</p>}
         {sessionRestored && restoredPart && !hasResult && <p>Settings kept from your last visit.</p>}
       </div>

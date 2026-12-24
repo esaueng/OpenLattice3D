@@ -91,7 +91,7 @@ and the smoke workflow is disabled by default (see
 - `src/hooks/generation-worker-controller.ts` — worker session lifecycle;
   malformed, stale, and post-cancel results are rejected by session id.
   `generation-engine.ts` keeps the generation worker alive between runs.
-- `src/hooks/useLiveDraft.ts` — coarse drafts of the current settings while they
+- `src/hooks/live-drafts.ts` — coarse drafts of the current settings while they
   change, on the same generation worker (`draft-runner.ts`, `draft-plan.ts`);
   `useCompareTiles.ts` does the same for the twelve comparison tiles. Drafts are
   never exported, validated or saved. A new parameter that does not change the

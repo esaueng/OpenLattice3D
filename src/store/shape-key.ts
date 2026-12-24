@@ -18,8 +18,9 @@ export function shapeParams(params: LatticeParams, painted: { keepOut: boolean; 
     toleranceMm: DEFAULT_PARAMS.toleranceMm,
     exportResolution: DEFAULT_PARAMS.exportResolution,
     materialDensityGPerCm3: DEFAULT_PARAMS.materialDensityGPerCm3,
-    thinSectionFilter: 0,
   };
+  // How fine the run is decides whether it can remove features this thin.
+  if (params.thinSectionFilter > 0) shape.exportResolution = params.exportResolution;
   if (!painted.keepOut) shape.minFeatureSize = DEFAULT_PARAMS.minFeatureSize;
   if (!painted.keepIn) shape.keepInDepth = DEFAULT_PARAMS.keepInDepth;
   if (!params.gradientEnabled) shape.gradientStrength = DEFAULT_PARAMS.gradientStrength;
