@@ -10,11 +10,13 @@ const crossOriginIsolationHeaders = {
 // assets) serves. Workers and the notification service worker are same-origin
 // files, downloads are blob: object URLs opened by an anchor (a navigation, not
 // a fetch), the stylesheet embeds data: SVG icons, and React sets inline styles
-// through the CSSOM, which style-src does not restrict. No eval, no inline
-// script or style, no third-party origins: models never leave the browser.
+// through the CSSOM, which style-src does not restrict. 'wasm-unsafe-eval' lets
+// the page and its workers compile WebAssembly, which script-src 'self' forbids
+// even for same-origin files; it does not allow JavaScript eval. No eval, no
+// inline script or style, no third-party origins: models never leave the browser.
 const contentSecurityPolicy = [
   "default-src 'self'",
-  "script-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
   "worker-src 'self'",
   "style-src 'self'",
   "img-src 'self' data:",
