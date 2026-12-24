@@ -88,14 +88,6 @@ function parseBinarySTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh
   return { positions, normals, triCount };
 }
 
-/** Keywords that only occur inside a facet. */
-const FACET_KEYWORDS: ReadonlySet<string> = new Set(['normal', 'outer', 'loop', 'vertex', 'endloop', 'endfacet']);
-
-/** Whether a word stands where a number is expected, including the ones that do not count as valid. */
-function isNumberLike(word: string): boolean {
-  return /^[-+]?(?:\.?\d|(?:nan|inf|infinity)$)/.test(word);
-}
-
 function parseASCIISTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh {
   const text = new TextDecoder().decode(buffer);
   let offset = 0;
@@ -136,159 +128,46 @@ function parseASCIISTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh 
 
   const positionValues: number[] = [];
   const normalValues: number[] = [];
+  let facetCount = 0;
+  let token: { value: string; line: number } | null;
+  while ((token = nextToken()) !== null) {
+    const keyword = token.value.toLowerCase();
+    // Every `facet` has to be a complete facet, wherever it stands: a file may
+    // hold several solids, and may put them all on one line. A solid therefore
+    // cannot have the separate word "facet" in its name.
+    if (keyword !== 'facet') continue;
 
-  /** Reads what has to follow `facet`, and throws at the first token that does not belong there. */
-  const readFacet = (): { normal: Vec3; vertices: Vec3[] } => {
+    // The position/normal arrays grow per facet, so enforce the triangle
+    // budget during the scan instead of after unbounded growth.
+    facetCount++;
+    if (facetCount > limits.maxTriangles) {
+      throw new Error(
+        `STL parse failed at line ${token.line}: triangle count exceeds the supported limit of ${limits.maxTriangles}`
+      );
+    }
+
     requireToken('normal', 'after facet');
     const normal: Vec3 = [readNumber('normal x'), readNumber('normal y'), readNumber('normal z')];
     requireToken('outer', 'after facet normal');
     requireToken('loop', 'after outer');
-    const vertices: Vec3[] = [];
-    for (let vertex = 1; vertex <= 3; vertex++) {
-      requireToken('vertex', `for vertex ${vertex}`);
-      vertices.push([readNumber(`vertex ${vertex} x`), readNumber(`vertex ${vertex} y`), readNumber(`vertex ${vertex} z`)]);
+    const vertices: [Vec3, Vec3, Vec3] = [
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0],
+    ];
+    for (let vertexIndex = 0; vertexIndex < 3; vertexIndex++) {
+      requireToken('vertex', `for vertex ${vertexIndex + 1}`);
+      vertices[vertexIndex] = [
+        readNumber(`vertex ${vertexIndex + 1} x`),
+        readNumber(`vertex ${vertexIndex + 1} y`),
+        readNumber(`vertex ${vertexIndex + 1} z`),
+      ];
     }
     requireToken('endloop', 'after three vertices');
     requireToken('endfacet', 'after endloop');
-    return { normal, vertices };
-  };
-
-  const addFacet = ({ normal, vertices }: { normal: Vec3; vertices: Vec3[] }, facetLine: number) => {
-    // The position/normal arrays grow per facet, so enforce the triangle
-    // budget during the scan instead of after unbounded growth.
-    if (normalValues.length / 3 >= limits.maxTriangles) {
-      throw new Error(
-        `STL parse failed at line ${facetLine}: triangle count exceeds the supported limit of ${limits.maxTriangles}`
-      );
-    }
     normalValues.push(normal[0], normal[1], normal[2]);
     for (const vertex of vertices) positionValues.push(vertex[0], vertex[1], vertex[2]);
-  };
-
-  // The rest of a `solid` or `endsolid` line is a free-form name that may
-  // contain any word, "facet" included, while a file without line breaks has
-  // its facets there. A facet that can be read is geometry. One that cannot is
-  // broken if a facet keyword and a number follow it, or "outer loop vertex",
-  // unless `endsolid` shows that it is a name by repeating it.
-  let solid: { name: { offset: number; end: number }; doubt: unknown } | null = null;
-
-  const at = (position: { offset: number; line: number }) => ({ offset, line } = position);
-
-  /**
-   * Looks at the words after a `facet` that cannot be read, up to the next
-   * facet or the end of the solid. 'broken' is a facet for certain, 'doubtful'
-   * may still be a name. Consumes nothing, and keeps no words: a malformed file
-   * can hold millions of them.
-   */
-  const judgeFacet = (nameLine: number, opensSolid: boolean): 'broken' | 'doubtful' | 'name' => {
-    const start = { offset, line };
-    let keyword = false;
-    let number = false;
-    let coordinate = false;
-    let loopStart = false;
-    // Whether the lines below the name add to it. In a sound file they start with `facet`.
-    let goesOnBelow = false;
-    let previous = '';
-    let beforePrevious = '';
-    let token = nextToken();
-    for (; token; token = nextToken()) {
-      const word = token.value.toLowerCase();
-      if (word === 'facet' || word === 'endsolid' || word === 'solid') break;
-      const below = token.line !== nameLine;
-      if (FACET_KEYWORDS.has(word)) {
-        keyword = true;
-        loopStart ||= beforePrevious === 'outer' && previous === 'loop' && word === 'vertex';
-        goesOnBelow ||= below;
-      } else if (isNumberLike(word)) {
-        number = true;
-        coordinate ||= previous === 'vertex';
-        goesOnBelow ||= below && keyword;
-      }
-      beforePrevious = previous;
-      previous = word;
-    }
-    at(start);
-    if (goesOnBelow || (opensSolid && keyword && token === null)) return 'broken';
-    // Nothing is expected after `endsolid`, so only coordinates speak against a name there.
-    if (!opensSolid) return coordinate || loopStart ? 'doubtful' : 'name';
-    return loopStart || (keyword && number) ? 'doubtful' : 'name';
-  };
-
-  /**
-   * Reads a name up to the end of its line or the first facet that can be read,
-   * after `endsolid` also up to the next solid. `doubt` is the error of a facet
-   * in it that may be broken.
-   */
-  const readName = (nameLine: number, opensSolid: boolean) => {
-    const name = { offset, end: offset };
-    let doubt: unknown = null;
-    for (;;) {
-      const start = { offset, line };
-      const token = nextToken();
-      const word = token?.value.toLowerCase();
-      if (!token || token.line !== nameLine || (word === 'solid' && !opensSolid)) {
-        at(start);
-        return { name, doubt };
-      }
-      if (word === 'facet') {
-        const afterFacet = { offset, line };
-        let facet: ReturnType<typeof readFacet> | null = null;
-        try {
-          facet = readFacet();
-        } catch (error) {
-          at(afterFacet);
-          const verdict = judgeFacet(nameLine, opensSolid);
-          if (verdict === 'broken') throw doubt ?? error;
-          if (verdict === 'doubtful') doubt ??= error;
-        }
-        if (facet) {
-          addFacet(facet, token.line);
-          return { name, doubt };
-        }
-      }
-      name.end = offset;
-    }
-  };
-
-  /** Whether the words that follow on this line repeat the name. Consumes them if so. */
-  const repeatsName = (name: { offset: number; end: number }, nameLine: number): boolean => {
-    const start = { offset, line };
-    let read = name.offset;
-    for (;;) {
-      const here = { offset, line };
-      at({ offset: read, line: 0 });
-      const expected = nextToken();
-      read = offset;
-      at(here);
-      if (!expected || read > name.end) return true;
-      const token = nextToken();
-      if (token?.line === nameLine && token.value === expected.value) continue;
-      at(start);
-      return false;
-    }
-  };
-
-  const closeSolid = (nameRepeated: boolean) => {
-    if (solid?.doubt && !nameRepeated) throw solid.doubt;
-    solid = null;
-  };
-
-  let token: { value: string; line: number } | null;
-  while ((token = nextToken()) !== null) {
-    const keyword = token.value.toLowerCase();
-    // A file may hold several solids, so `endsolid` does not end the scan.
-    if (keyword === 'solid') {
-      closeSolid(false);
-      solid = readName(token.line, true);
-    } else if (keyword === 'endsolid') {
-      closeSolid(solid !== null && repeatsName(solid.name, token.line));
-      const { doubt } = readName(token.line, false);
-      if (doubt) throw doubt;
-    } else if (keyword === 'facet') {
-      addFacet(readFacet(), token.line);
-    }
   }
-  closeSolid(false);
 
   const triCount = normalValues.length / 3;
   const positions = Float32Array.from(positionValues);

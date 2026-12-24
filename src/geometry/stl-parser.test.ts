@@ -130,111 +130,41 @@ endsolid test`;
     expect([0, 1, 2, 3].map((i) => mesh.positions[i * 9])).toEqual([0, 2, 4, 6]);
   });
 
-  it('does not mistake the word facet in a solid name for geometry', () => {
-    const mesh = parseText(`solid facet plate\n${facetAt(0)}endsolid facet plate\nsolid outer facet\n${facetAt(2)}endsolid outer facet`);
-    expect(mesh.triCount).toBe(2);
+  it('reads every solid of a file without line breaks', () => {
+    const file = `solid empty endsolid empty solid a ${facetAt(0)}${facetAt(2)}endsolid a solid b ${facetAt(4)}endsolid b`;
+    const mesh = parseText(file.replace(/\n/g, ' '));
+    expect([0, 1, 2].map((i) => mesh.positions[i * 9])).toEqual([0, 2, 4]);
+    expect(mesh.triCount).toBe(3);
   });
 
-  it('reads "facet normal" in a name as part of the name', () => {
-    const mesh = parseText(`solid facet normal plate\n${facetAt(0)}endsolid plate facet normal model\nsolid b\n${facetAt(2)}endsolid b facet normal`);
-    expect([0, 1].map((i) => mesh.positions[i * 9])).toEqual([0, 2]);
-    expect(mesh.triCount).toBe(2);
-  });
-
-  it.each([
-    'plate facet normal model', 'B facet normal 2024', 'B facet normal 0 0 1', 'facet facet normal 1 facet', 'outer facet normal loop',
-    'panel facet normal exterior outer loop', 'facet normal 0 0 1 outer loop', 'facet outer loop endfacet',
-    'mesh facet vertex 12 34', 'facet normal 0 0 1 outer loop vertex 1 2 3', 'solid facet normal 0 0 solid',
-    'mesh endsolid facet normal 2 3', 'facet normal infill',
-  ])('reads the name "%s" as a name', (name) => {
-    const multiline = parseText(`solid ${name}\n${facetAt(0)}endsolid ${name}\nsolid ${name}\n${facetAt(2)}endsolid ${name}`);
-    expect([0, 1].map((i) => multiline.positions[i * 9])).toEqual([0, 2]);
-    expect(multiline.triCount).toBe(2);
-  });
-
-  it.each([
-    ['facet normal NaN 0 1 outer loop vertex 0 0 0 vertex 1 0 0 vertex 0 1 0 endloop endfacet', /invalid normal x/],
-    ['facet normal 0 0 outer loop vertex 0 0 0 vertex 1 0 0 vertex 0 1 0 endloop endfacet', /invalid normal z/],
-    ['facet normal 0 0 1 outer vertex 0 0 0 vertex 1 0 0 vertex 0 1 0 endloop endfacet', /expected loop/],
-    ['facet normal 0 0 1 outer loop vertex 0 0 0 vertex 1 0 0 endloop endfacet', /expected vertex/],
-  ])('reports a malformed facet on the line that names its solid: %s', (broken, message) => {
-    const oneLine = (text: string) => text.replace(/\n/g, ' ');
-    const first = oneLine(`solid a\n${facetAt(0)}endsolid a`);
-    // Alone in its solid, after a good facet, and split over lines after the name.
-    expect(() => parseText(`${first} solid b ${broken} endsolid b`)).toThrow(message);
-    expect(() => parseText(`${first} solid b ${oneLine(facetAt(2))}${broken} endsolid b`)).toThrow(message);
-    expect(() => parseText(`${first}\nsolid b ${broken.replace(' outer', '\nouter')}\nendsolid b`)).toThrow(message);
-  });
-
-  it('reports a facet that breaks off before its vertices when nothing else is in its solid', () => {
-    const first = `solid a\n${facetAt(0)}endsolid a\n`;
-    for (const [broken, message] of [
-      ['facet normal 0 0 1 outer', /expected loop/],
-      ['facet normal 0 0 1 outer loop', /expected vertex/],
-      ['facet normal x 0 1 outer loop', /invalid normal x/],
-      ['facet normal outer loop vertex', /invalid normal x/],
-      ['facet normal 0 0 1', /expected outer/],
-    ] as const) {
-      expect(() => parseText(`${first}solid B ${broken} endsolid B`)).toThrow(message);
-      expect(() => parseText(`${first}solid B ${broken}\nendsolid B`)).toThrow(message);
-      expect(() => parseText(`${first}solid B ${broken}\nsolid C\n${facetAt(2)}endsolid C`)).toThrow(message);
-    }
-    expect(() => parseText(`solid B facet normal 0 0 1 outer ${facetAt(0)}endsolid B`)).toThrow(/expected loop/);
-  });
-
-  it('reports a facet whose body stands on the lines below the name', () => {
-    const first = `solid a\n${facetAt(0)}endsolid a\n`;
-    const body = 'x 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\n';
-    expect(() => parseText(`${first}solid B facet normal\n${body}endsolid B`)).toThrow(/line 11: invalid normal x/);
-    // Repeating the words as the name does not make up for a facet without a start.
-    expect(() => parseText(`${first}solid B facet normal\n${body}endsolid B facet normal`)).toThrow(/invalid normal x/);
-  });
-
-  it('reports a facet that lost its normal and its loop', () => {
-    const broken = 'facet vertex 0 0 0 vertex 1 0 0 vertex 0 1 0';
-    for (const more of ['', facetAt(4)]) {
-      expect(() => parseText(`solid A\n${facetAt(0)}endsolid A\nsolid B ${broken}\n${more}endsolid B`)).toThrow(/line 10: expected normal after facet/);
-    }
-  });
-
-  it('reports a broken facet that is followed by millions of words', () => {
-    const text = `solid A\n${facetAt(0)}endsolid A\nsolid B facet normal 0 0 1 outer loop vertex 0 0 0\n${'x '.repeat(4_000_000)}\nendsolid B`;
-    expect(() => parseText(text)).toThrow(/line 11: expected vertex for vertex 2, found x/);
-  });
-
-  it('reports a facet broken at any token, wherever the line of the name ends', () => {
+  it('never skips a broken facet, wherever it stands in a later solid', () => {
     const tokens = facetAt(2).trim().split(/\s+/);
-    const accepted = new Set<string>();
     let checked = 0;
     for (let at = 1; at < tokens.length; at++) {
-      for (const broken of [tokens.slice(0, at), tokens.filter((_, i) => i !== at), tokens.map((word, i) => (i === at ? 'x' : word))]) {
-        for (let wrap = 0; wrap <= broken.length; wrap++) {
+      for (const broken of [
+        tokens.slice(0, at),
+        tokens.filter((_, i) => i !== at),
+        ...['x', 'NaN', 'solid', 'endsolid', 'facet'].map((word) => tokens.map((token, i) => (i === at ? word : token))),
+      ]) {
+        for (const wrap of [0, 1, at, broken.length]) {
           for (const more of ['', facetAt(4)]) {
             const facet = `${broken.slice(0, wrap).join(' ')}\n${broken.slice(wrap).join(' ')}`;
             const text = `solid a\n${facetAt(0)}endsolid a\nsolid B ${facet}\n${more}endsolid B\n`;
-            for (const file of [text, text.replace(/\n/g, ' ')]) {
+            for (const file of [text, text.replace(/\n/g, ' '), text.replace('solid B', '')]) {
               checked++;
-              try {
-                parseText(file);
-                accepted.add(broken.join(' '));
-              } catch (error) {
-                expect((error as Error).message).toMatch(/^STL parse failed at line \d+/);
-              }
+              expect(() => parseText(file), file).toThrow(/^STL parse failed at line \d+/);
             }
           }
         }
       }
     }
-    expect(checked).toBeGreaterThan(4000);
-    // Without a number nothing tells these from a name.
-    expect([...accepted].sort()).toEqual(['facet', 'facet normal']);
+    expect(checked).toBe((tokens.length - 1) * 7 * 4 * 2 * 3);
   });
 
-  it('separates a name from the facets that follow it on the same line', () => {
-    const oneLine = (name: string) => `solid ${name} ${facetAt(0)}${facetAt(2)}endsolid ${name} solid b ${facetAt(4)}endsolid b`.replace(/\n/g, ' ');
-    for (const name of ['facet', 'facet normal', 'B facet normal 2024', 'B facet normal 0 0 1', 'panel facet normal exterior outer loop']) {
-      expect(parseText(oneLine(name)).triCount).toBe(3);
-    }
+  it('names the line when the separate word "facet" stands in the name of a solid', () => {
+    expect(() => parseText(`solid a\n${facetAt(0)}endsolid a\nsolid facet plate\n${facetAt(2)}endsolid facet plate`))
+      .toThrow('STL parse failed at line 10: expected normal after facet, found plate');
+    expect(parseText(`solid faceted_plate facets\n${facetAt(0)}endsolid faceted_plate facets`).triCount).toBe(1);
   });
 
   it('rejects a single-line solid that is cut off inside its first facet', () => {
