@@ -206,6 +206,22 @@ describe('validation with the geometry kernel', () => {
     expect(wasm.outerDeviation).toEqual(typescript.outerDeviation);
   });
 
+  it('gives an open part the same deviation where rounding tells two faces apart', () => {
+    const corners = [[0.1, 0.1], [8.3, 3.7], [0.1, 5]];
+    const sheet = (z: number, shift: number) => [0, 1, 2].flatMap((i) => [...corners[(i + shift) % 3], z]);
+    const triangle = new Float32Array([1, -1, 0, 1.2, -1, 0, 1, -1.2, 0]);
+    const deviations = [];
+    for (let shift = 0; shift < 9; shift++) {
+      const meshPositions = new Float32Array([...sheet(0.25, shift % 3), ...sheet(-0.25, Math.floor(shift / 3))]);
+      const request = message(null, { positions: triangle, normals: new Float32Array([0, 0, 1]), triCount: 1 }, {
+        meshPositions, meshNormals: new Float32Array(6), meshTriCount: 2,
+      });
+      for (const using of [undefined, kernel]) deviations.push(validateGeneratedResult(request, undefined, using).outerDeviation.maxDeviation);
+    }
+    // The point is under the face listed first, whatever its corner order.
+    for (const deviation of deviations) expect(deviation).toBeCloseTo(deviations[0], 9);
+  });
+
   const close = (actual: ValidationResult, expected: ValidationResult) => {
     expect(actual.manifold).toEqual(expected.manifold);
     expect(actual.disconnected).toEqual(expected.disconnected);
