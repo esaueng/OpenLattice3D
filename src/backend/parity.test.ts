@@ -1,6 +1,6 @@
 // The executable parity gate: every fixture must agree between backends
-// within the documented tolerances. Today this pins cpu-tiled against the
-// cpu-single reference; when a webgpu-mc backend lands it joins BACKENDS and
+// within the documented tolerances. Today this pins cpu-tiled and wasm-tiled
+// against the cpu-single reference; when a webgpu-mc backend lands it joins BACKENDS and
 // must pass the same gate before promotion. docs/performance/parity-gates.md
 import { describe, expect, it } from 'vitest';
 import { cpuSingleBackend, createCpuTiledBackend } from './cpu-backends';
@@ -9,8 +9,10 @@ import { checkAnalyticOuterDeviation } from '../geometry/shape-deviation';
 import { cubeSdf, SAMPLE_SHAPE_DIMENSIONS, sampleShapeObjectSdf } from '../geometry/sample-shapes';
 import { compareBackendResults, formatParityReport, validateFixtureResult } from './parity';
 import type { MarchingCubesBackend } from './types';
+import { createWasmBackend } from './wasm-backend';
+import { kernelModule } from '../workers/kernel/__tests__/kernel-module';
 
-const BACKENDS: readonly MarchingCubesBackend[] = [createCpuTiledBackend()];
+const BACKENDS: readonly MarchingCubesBackend[] = [createCpuTiledBackend(), createWasmBackend(kernelModule)];
 
 describe('marching-cubes backend parity gate', () => {
   for (const fixture of PARITY_FIXTURES) {

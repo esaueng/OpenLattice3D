@@ -149,3 +149,32 @@ export function findConnectedComponents(topology: EdgeTopology): number[][] {
   }
   return components;
 }
+
+/** What validation needs to know about a mesh's connectivity. */
+export interface MeshCensus {
+  boundaryEdges: number;
+  nonManifoldEdges: number;
+  /** Signed volume in mm³ of each edge-connected component: negative for an enclosed void. */
+  volumes: ArrayLike<number>;
+}
+
+/** Signed volume enclosed by a set of triangles (divergence theorem). */
+function signedVolumeOf(positions: Float32Array, triangles: number[]): number {
+  let volume = 0;
+  for (const triangle of triangles) {
+    const o = triangle * 9;
+    const ax = positions[o], ay = positions[o + 1], az = positions[o + 2];
+    const bx = positions[o + 3], by = positions[o + 4], bz = positions[o + 5];
+    const cx = positions[o + 6], cy = positions[o + 7], cz = positions[o + 8];
+    volume += (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6;
+  }
+  return volume;
+}
+
+export function measureCensus(positions: Float32Array, triCount: number): MeshCensus {
+  const topology = buildEdgeTopology(positions, triCount);
+  return {
+    ...countEdgeDefects(topology),
+    volumes: findConnectedComponents(topology).map((triangles) => signedVolumeOf(positions, triangles)),
+  };
+}

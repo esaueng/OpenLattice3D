@@ -509,7 +509,17 @@ function closestPointOnTriangleSq(
   return dx * dx + dy * dy + dz * dz;
 }
 
-export class MeshBVH {
+/** What a field needs to know about an imported mesh. Distances are in mm. */
+export interface MeshDistance {
+  /** Negative inside, positive outside. */
+  signedDistance(p: Vec3): number;
+  closestDistance(x: number, y: number, z: number): number;
+  /** Distances to some of the triangles only, or null if none of them exist. */
+  subset(triangleIndices: Iterable<number>): Pick<MeshDistance, 'closestDistance'> | null;
+  getBounds(): { min: Vec3; max: Vec3 };
+}
+
+export class MeshBVH implements MeshDistance {
   private positions: Float32Array;
   private normals: Float32Array;
   public triCount: number;

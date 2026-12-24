@@ -60,6 +60,8 @@ npm run typecheck  # tsc -b (app + node + test + e2e projects)
 npm test           # Vitest, node environment, 60s testTimeout
 npm run build      # prebuild runs npm test, then tsc -b && vite build
 npm run preview    # serve the production dist/ locally
+npm run build:kernel   # rebuild src/workers/kernel/lattice-kernel.wasm from kernel/ (needs rustup)
+npm run bench:browser  # time generation in Chromium against an existing dist/
 npm run test:e2e   # Playwright + axe against vite preview on 127.0.0.1:4180 (builds first, skips unit tests)
 ```
 
@@ -81,6 +83,11 @@ and the smoke workflow is disabled by default (see
   tile id; imported meshes share a serialized BVH and merge in grid order, see
   `mesh-tiles.ts`). `surface-sample-worker.ts` Poisson-samples surfaces for
   hex/triangle surface lattices.
+- `kernel/` — dependency-free Rust, compiled to WebAssembly SIMD, that samples
+  fields and extracts tiles; `src/workers/kernel/` binds it. The TypeScript
+  field is its reference: change both together, and keep `kernel-parity.test.ts`
+  passing. Commit the rebuilt `.wasm` with any `kernel/` change; CI rebuilds it
+  and compares bytes.
 - `src/hooks/generation-worker-controller.ts` — worker session lifecycle;
   malformed, stale, and post-cancel results are rejected by session id.
 - `src/components/` — React panels and the Three.js viewer only; keep
