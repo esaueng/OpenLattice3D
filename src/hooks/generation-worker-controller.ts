@@ -1,4 +1,7 @@
 import { parseFailureCause, type FailureCause } from '../utils/failure-cause';
+import type { MeshPart, TileBackend } from '../workers/tile-types';
+
+const BACKENDS: readonly unknown[] = ['cpu-single', 'cpu-tiled', 'wasm-tiled'] satisfies TileBackend[];
 
 export type GenerationProgressResponse = {
   type: 'progress';
@@ -14,10 +17,11 @@ export type GenerationResultResponse = {
   positions: Float32Array;
   normals: Float32Array;
   triCount: number;
-  backend?: 'cpu-single' | 'cpu-tiled';
+  backend?: TileBackend;
   vertexNormals?: Float32Array;
   validationPositions?: Float32Array;
   validationNormals?: Float32Array;
+  validationParts?: MeshPart[];
   surfaceSamplePositions?: Float32Array;
   surfaceSampleNormals?: Float32Array;
   surfaceSampleHoleScales?: Float32Array;
@@ -63,6 +67,19 @@ function optionalFloat32Array(value: unknown): boolean {
   return value === undefined || value instanceof Float32Array;
 }
 
+/** Absent, or pieces that add up to exactly the reported mesh. */
+function validParts(value: unknown, triCount: number): boolean {
+  if (value === undefined) return true;
+  if (!Array.isArray(value)) return false;
+  let triangles = 0;
+  for (const part of value as (Partial<MeshPart> | null)[]) {
+    if (!(part?.positions instanceof Float32Array) || !(part.normals instanceof Float32Array)) return false;
+    if (part.positions.length !== part.normals.length * 3) return false;
+    triangles += part.normals.length / 3;
+  }
+  return triangles === triCount;
+}
+
 export function parseGenerationResponse(value: unknown): GenerationResponse | null {
   if (typeof value !== 'object' || value === null) return null;
   const response = value as Record<string, unknown>;
@@ -97,11 +114,12 @@ export function parseGenerationResponse(value: unknown): GenerationResponse | nu
     || (response.vertexNormals instanceof Float32Array && response.vertexNormals.length < (response.triCount as number) * 9)
     || (response.validationPositions instanceof Float32Array && response.validationPositions.length < (response.triCount as number) * 9)
     || (response.validationNormals instanceof Float32Array && response.validationNormals.length < (response.triCount as number) * 3)
+    || !validParts(response.validationParts, response.triCount as number)
     || !optionalFloat32Array(response.surfaceSamplePositions)
     || !optionalFloat32Array(response.surfaceSampleNormals)
     || !optionalFloat32Array(response.surfaceSampleHoleScales)
     || (response.thinFilterSkipped !== undefined && typeof response.thinFilterSkipped !== 'string')
-    || (response.backend !== undefined && response.backend !== 'cpu-single' && response.backend !== 'cpu-tiled')
+    || (response.backend !== undefined && !BACKENDS.includes(response.backend))
   ) return null;
   return response as unknown as GenerationResultResponse;
 }

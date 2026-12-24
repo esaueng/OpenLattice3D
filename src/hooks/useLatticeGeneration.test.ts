@@ -7,6 +7,7 @@ import { useStore } from '../store/useStore';
 import { DEFAULT_PARAMS, type ValidationResult } from '../types/project';
 import type { WorkerMessage } from '../workers/lattice-worker';
 import type { ValidationWorkerMessage } from '../workers/validation-worker';
+import { CANCEL_GRACE_MS } from './generation-engine';
 import { useLatticeGeneration, type LatticeGenerationControls } from './useLatticeGeneration';
 import { computeStaleness, selectGenerationInputs } from '../store/useResultStaleness';
 
@@ -36,6 +37,8 @@ class FakeWorker {
     this.message = structuredClone(message, { transfer });
   }
   terminate() { this.terminated = true; }
+  /** The generation worker is ready for another run. */
+  idle() { this.emit({ type: 'idle', keep: true }); }
   emit(data: unknown) { this.onmessage?.({ data }); }
 }
 
@@ -94,7 +97,12 @@ describe('generation inputs and validation lifecycle', () => {
   it.each(modelEdits)('cancels the run when the model changes (%s) and ignores late replies', (_name, edit) => {
     controls.startGeneration();
     const worker = FakeWorker.instances[0];
+    vi.useFakeTimers();
     edit();
+    // Told to stop at once; replaced if it does not.
+    expect(worker.message).toEqual({ type: 'cancel' });
+    vi.advanceTimersByTime(CANCEL_GRACE_MS);
+    vi.useRealTimers();
     expect(worker.terminated).toBe(true);
     expect(useStore.getState().generating).toBe(false);
     worker.emit({ type: 'progress', progress: 1, message: 'stale' });
@@ -143,13 +151,17 @@ describe('generation inputs and validation lifecycle', () => {
 
   it('can generate again after invalidation without accepting an older result', () => {
     controls.startGeneration();
-    const old = FakeWorker.instances[0];
+    const generator = FakeWorker.instances[0];
     useStore.getState().setSampleShape('cube');
     expect(controls.canGenerate()).toBe(true);
     controls.startGeneration();
-    old.emit({ type: 'result', ...mesh });
+    generator.emit({ type: 'result', ...mesh });
     expect(useStore.getState().generating).toBe(true);
-    const worker = finishGeneration(FakeWorker.instances[1]);
+    expect(useStore.getState().resultMesh).toBeNull();
+    // The same worker takes the new run once it has wound down the old one.
+    generator.idle();
+    expect(generator.message).toMatchObject({ type: 'generate', sampleShape: 'cube' });
+    const worker = finishGeneration(generator);
     worker.emit({ type: 'result', validation });
     expect(useStore.getState().validation).toEqual(validation);
     expect(useStore.getState().resultMesh?.triCount).toBe(mesh.triCount);

@@ -180,6 +180,20 @@ describe('procedural validation measures outer deviation for every sample shape'
   });
 });
 
+describe('validation of a mesh in pieces', () => {
+  it('accepts the mesh in pieces', () => {
+    const { positions, normals, triCount } = generated('sphere');
+    const cut = Math.floor(triCount / 3);
+    const parts = [
+      { positions: positions.slice(0, cut * 9), normals: normals.slice(0, cut * 3) },
+      { positions: positions.slice(cut * 9), normals: normals.slice(cut * 3) },
+    ];
+    const whole = message('sphere', generated('sphere'));
+    expect(validateGeneratedResult({ ...whole, positions: undefined, normals: undefined, parts })).toEqual(validateGeneratedResult(whole));
+    expect(() => validateGeneratedResult({ ...whole, positions: undefined })).toThrow('needs the generated mesh');
+  });
+});
+
 describe('unpackSurfaceSamples', () => {
   it('unpacks positions, normals and optional hole scales', () => {
     const samples = unpackSurfaceSamples(
