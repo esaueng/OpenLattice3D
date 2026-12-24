@@ -7,12 +7,19 @@ import {
   buildSurfaceHexLattice,
 } from '../geometry/lattice';
 import type { SurfaceHexSample } from '../geometry/lattice';
+import { isPerforatedBand } from '../geometry/perforation';
 import { sampleShapeObjectSdf, type ObjectSdf } from '../geometry/sample-shapes';
-import { checkAnalyticOuterDeviation } from '../geometry/shape-deviation';
+import { checkAnalyticOuterDeviation, withShortfall } from '../geometry/shape-deviation';
+import {
+  measureSurfaceShortfall,
+  meshSurfacePoints,
+  sampleShapeSurfacePoints,
+} from '../geometry/surface-shortfall';
 import {
   appendValidationWarning,
   checkMinThickness,
   checkTopology,
+  deviationWarnings,
   processWarnings,
   runValidation,
   topologyWarnings,
@@ -85,6 +92,10 @@ export function sampleShapeFields(shape: SampleShape, sphereRadius: number, gene
   };
 }
 
+function proceduralShape(msg: ValidationWorkerMessage): SampleShape | null {
+  return msg.sampleShape || (msg.sphereMode ? 'sphere' : null);
+}
+
 export function runProceduralValidation(
   msg: ValidationWorkerMessage,
   objectSdf: ObjectSdf,
@@ -94,12 +105,21 @@ export function runProceduralValidation(
   const result = { positions: msg.positions, normals: msg.normals, triCount: msg.triCount };
   // Every sample shape has an analytic envelope, so deviation is measured for
   // all of them; an unmeasurable result is reported as such, never as 0 mm.
-  const outerDeviation = checkAnalyticOuterDeviation(result, objectSdf, msg.params.toleranceMm);
+  const outward = checkAnalyticOuterDeviation(result, objectSdf, msg.params.toleranceMm);
+  const shape = proceduralShape(msg);
+  const outerDeviation = shape
+    ? withShortfall(
+      outward,
+      measureSurfaceShortfall(result, sampleShapeSurfacePoints(shape, msg.sphereRadius), objectSdf, sdf, msg.params),
+      msg.params.toleranceMm,
+    )
+    : outward;
   const minThickness = checkMinThickness(sdf, result, msg.params.minFeatureSize, 200, onProgress);
   const { manifold, disconnected } = checkTopology(result);
   const warnings = [
     ...unmeasuredWarnings(outerDeviation, minThickness, true),
     ...topologyWarnings(disconnected, msg.params),
+    ...deviationWarnings(outerDeviation, msg.params.toleranceMm),
     ...processWarnings(msg.params),
   ];
   if (msg.thinFilterSkipped) warnings.push(validationWarning('thin-filter-skipped', msg.thinFilterSkipped));
@@ -125,9 +145,8 @@ export function validateGeneratedResult(
     msg.surfaceSampleNormals,
     msg.surfaceSampleHoleScales
   );
-  const isSurfacePolygon = msg.params.variant === 'implicit_conformal'
-    && (msg.params.latticeType === 'hexagon' || msg.params.latticeType === 'triangle');
-  const shape = msg.sampleShape || (msg.sphereMode ? 'sphere' : null);
+  const isSurfacePolygon = isPerforatedBand(msg.params);
+  const shape = proceduralShape(msg);
 
   if (shape) {
     const { objectSdf, latticeSdf } = sampleShapeFields(shape, msg.sphereRadius, msg.generationSeed);
@@ -163,7 +182,8 @@ export function validateGeneratedResult(
     baseSdf,
     msg.params,
     bvh,
-    null
+    null,
+    meshSurfacePoints({ positions: msg.meshPositions, triCount: msg.meshTriCount }),
   );
   if (msg.thinFilterSkipped) appendValidationWarning(validation, validationWarning('thin-filter-skipped', msg.thinFilterSkipped));
   return validation;

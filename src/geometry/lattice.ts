@@ -8,6 +8,7 @@ import type { GridSdfSampler } from './marching-cubes';
 import type { LatticeParams, LatticeType, SampleShape } from '../types/project';
 import type { BoundingBox } from '../types/project';
 import { withEscapeHoles } from './escape-holes';
+import { effectiveVariant, perforationGeometry, type PerforationGeometry } from './perforation';
 import {
   capsuleSdf,
   cubeSdf,
@@ -413,8 +414,13 @@ function sdRegularPolygon2D(px: number, py: number, radius: number, sides: numbe
   return inside ? -minDist : minDist;
 }
 
+/**
+ * Hexagon with vertices on the y axis (pointy top), the orientation in which
+ * the centres from `hexCellCenter` tile the plane edge to edge. The shared
+ * polygon table starts on the x axis, hence the swapped coordinates.
+ */
 function sdHexagon2D(px: number, py: number, radius: number): number {
-  return sdRegularPolygon2D(px, py, radius, 6);
+  return sdRegularPolygon2D(py, px, radius, 6);
 }
 
 function hexCellCenter(x: number, y: number, side: number): [number, number] {
@@ -971,7 +977,8 @@ function buildTransformedLatticeEvaluator(
     }
     case 'hexagon': {
       const side = cellSize / SQRT3;
-      const outline = unitPolygonVertices(6).map(([vx, vy]) => [vx * side * s0, vy * side * s1] as const);
+      // Pointy-top outline, as in sdHexagon2D.
+      const outline = unitPolygonVertices(6).map(([vx, vy]) => [vy * side * s0, vx * side * s1] as const);
       return (x, y, z) => {
         if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return Infinity;
         const ux = m0 * x + m1 * y + m2 * z;
@@ -1251,23 +1258,6 @@ export interface SurfaceHexSample {
   holeScale?: number;
 }
 
-type SpatialHash = Map<string, SurfaceHexSample[]>;
-
-function hashCell(p: Vec3, cellSize: number): string {
-  return `${Math.floor(p[0] / cellSize)},${Math.floor(p[1] / cellSize)},${Math.floor(p[2] / cellSize)}`;
-}
-
-function buildSpatialHash(samples: SurfaceHexSample[], cellSize: number): SpatialHash {
-  const grid: SpatialHash = new Map();
-  for (const sample of samples) {
-    const key = hashCell(sample.pos, cellSize);
-    const bucket = grid.get(key);
-    if (bucket) bucket.push(sample);
-    else grid.set(key, [sample]);
-  }
-  return grid;
-}
-
 function basisFromNormal(n: Vec3): { t: Vec3; b: Vec3; n: Vec3 } {
   const normal = normalize(n);
   const ref: Vec3 = Math.abs(normal[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
@@ -1276,82 +1266,112 @@ function basisFromNormal(n: Vec3): { t: Vec3; b: Vec3; n: Vec3 } {
   return { t, b, n: normal };
 }
 
-function polygonPrismSdf(local: Vec3, inRadius: number, depth: number, sides: number): number {
-  const circumRadius = inRadius / Math.cos(Math.PI / sides);
-  const d2 = sdRegularPolygon2D(local[0], local[1], circumRadius, sides);
-  const dz = Math.abs(local[2]) - depth * 0.5;
-  return Math.max(d2, dz);
-}
-
-function surfaceHexHolesSdf(
-  p: Vec3,
-  grid: SpatialHash,
-  cellSize: number,
-  inRadius: number,
-  depth: number,
-  sides: number
-): number {
-  if (grid.size === 0) return Infinity;
-  const cx = Math.floor(p[0] / cellSize);
-  const cy = Math.floor(p[1] / cellSize);
-  const cz = Math.floor(p[2] / cellSize);
-  let minD = Infinity;
-  for (let dx = -1; dx <= 1; dx++) {
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dz = -1; dz <= 1; dz++) {
-        const key = `${cx + dx},${cy + dy},${cz + dz}`;
-        const bucket = grid.get(key);
-        if (!bucket) continue;
-        for (const sample of bucket) {
-          const delta: Vec3 = [
-            p[0] - sample.pos[0],
-            p[1] - sample.pos[1],
-            p[2] - sample.pos[2],
-          ];
-          const { t, b, n } = basisFromNormal(sample.normal);
-          const local: Vec3 = [dot(delta, t), dot(delta, b), dot(delta, n)];
-          const radiusScale = Math.max(0.72, Math.min(1.0, sample.holeScale ?? 1.0));
-          const d = polygonPrismSdf(local, inRadius * radiusScale, depth, sides);
-          if (d < minD) minD = d;
-        }
-      }
-    }
-  }
-  return minD;
+interface PerforationHole {
+  pos: Vec3;
+  tangent: Vec3;
+  bitangent: Vec3;
+  normal: Vec3;
+  circumRadius: number;
 }
 
 /**
- * Perforated surface band from Poisson-sampled surface points. Each hole is
- * oriented by its sample's surface normal and the samples have no global
- * lattice frame, so latticeRotationDeg and cellScale do not apply here (they
- * do apply to the hexagon/triangle prism fields used by the other variants).
+ * Signed distance to the union of polygon prisms centred on the samples and
+ * running along their normals. Holes farther than one hash cell away are not
+ * evaluated, so a cell is at least as long as a hole reaches from its sample.
+ */
+function buildPerforationSdf(
+  samples: readonly SurfaceHexSample[],
+  geometry: PerforationGeometry,
+  cellSize: number,
+): (x: number, y: number, z: number) => number {
+  if (samples.length === 0) return () => Infinity;
+  const { bandDepth, circumRadius, sides } = geometry;
+  // Holes overshoot the band on both sides so they always cut clean through it.
+  const halfDepth = bandDepth * 1.1;
+  const cell = Math.max(cellSize, Math.hypot(halfDepth, circumRadius));
+  const buckets = new Map<string, PerforationHole[]>();
+  for (const sample of samples) {
+    const { t, b, n } = basisFromNormal(sample.normal);
+    const hole: PerforationHole = {
+      pos: sample.pos,
+      tangent: t,
+      bitangent: b,
+      normal: n,
+      circumRadius: circumRadius * Math.min(1, sample.holeScale ?? 1),
+    };
+    const key = `${Math.floor(sample.pos[0] / cell)},${Math.floor(sample.pos[1] / cell)},${Math.floor(sample.pos[2] / cell)}`;
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(hole);
+    else buckets.set(key, [hole]);
+  }
+
+  // Samples are read in grid order, so nearly every lookup repeats the last cell.
+  const nearby = new Map<string, PerforationHole[]>();
+  let lastX = NaN, lastY = NaN, lastZ = NaN;
+  let holes: PerforationHole[] = [];
+  const holesNear = (cx: number, cy: number, cz: number): PerforationHole[] => {
+    if (cx === lastX && cy === lastY && cz === lastZ) return holes;
+    lastX = cx; lastY = cy; lastZ = cz;
+    const key = `${cx},${cy},${cz}`;
+    const cached = nearby.get(key);
+    if (cached) return holes = cached;
+    holes = [];
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          const bucket = buckets.get(`${cx + dx},${cy + dy},${cz + dz}`);
+          if (bucket) holes.push(...bucket);
+        }
+      }
+    }
+    nearby.set(key, holes);
+    return holes;
+  };
+
+  return (x, y, z) => {
+    let minD = Infinity;
+    for (const hole of holesNear(Math.floor(x / cell), Math.floor(y / cell), Math.floor(z / cell))) {
+      const dx = x - hole.pos[0], dy = y - hole.pos[1], dz = z - hole.pos[2];
+      const axial = Math.abs(dx * hole.normal[0] + dy * hole.normal[1] + dz * hole.normal[2]) - halfDepth;
+      if (axial >= minD) continue;
+      const u = dx * hole.tangent[0] + dy * hole.tangent[1] + dz * hole.tangent[2];
+      const v = dx * hole.bitangent[0] + dy * hole.bitangent[1] + dz * hole.bitangent[2];
+      // The polygon lies inside its circumscribed circle, so this bounds its distance from below.
+      if (Math.sqrt(u * u + v * v) - hole.circumRadius >= minD) continue;
+      minD = Math.min(minD, Math.max(sdRegularPolygon2D(u, v, hole.circumRadius, sides), axial));
+    }
+    return minD;
+  };
+}
+
+/**
+ * Perforated surface band, `surfaceDepth` deep, from Poisson-sampled surface
+ * points. Hole sizes come from `layoutPerforations`, which keeps the requested
+ * wall between them. Each hole is oriented by its sample's surface normal and
+ * the samples have no global lattice frame, so latticeRotationDeg and
+ * cellScale do not apply here (they do apply to the hexagon/triangle prism
+ * fields used by the other skin modes).
  */
 export function buildSurfaceHexLattice(
   objectSdf: (x: number, y: number, z: number) => number,
   params: LatticeParams,
   samples: SurfaceHexSample[]
 ): (x: number, y: number, z: number) => number {
-  const { surfaceDepth, cellSize, strutDiameter, shellThickness } = params;
-  const shellDepth = shellThickness > 0 ? Math.min(surfaceDepth, shellThickness) : surfaceDepth;
-  const targetDepth = Math.max(0.1, shellDepth);
-  const holeDepth = targetDepth * 2.2;
-  const wallThickness = Math.max(strutDiameter, cellSize * 0.05);
-  const polygonSides = params.latticeType === 'triangle' ? 3 : 6;
-  const radiusPacking = polygonSides === 3 ? 0.34 : 0.5;
-  const inRadius = Math.max(0.1, (cellSize - wallThickness) * radiusPacking);
-  const grid = buildSpatialHash(samples, cellSize);
+  const geometry = perforationGeometry(params);
+  const { bandDepth } = geometry;
+  const holes = buildPerforationSdf(samples, geometry, params.cellSize);
 
   return (x: number, y: number, z: number) => {
     const dObj = objectSdf(x, y, z);
-    const bandSdf = Math.max(dObj, -(dObj + shellDepth));
-    const holeSdf = surfaceHexHolesSdf([x, y, z], grid, cellSize, inRadius, holeDepth, polygonSides);
-    return Math.max(bandSdf, -holeSdf);
+    const bandSdf = Math.max(dObj, -(dObj + bandDepth));
+    return Math.max(bandSdf, -holes(x, y, z));
   };
 }
 
 export function buildCombinedSDF(opts: LatticeSdfOptions): SdfFunction {
   const { bvh, params } = opts;
-  const { shellThickness, noShell, surfaceOnly, surfaceDepth, cellSize, wallThickness, strutDiameter, variant, latticeType } = params;
+  const { shellThickness, noShell, surfaceOnly, surfaceDepth, cellSize, wallThickness, strutDiameter, latticeType } = params;
+  const variant = effectiveVariant(params);
   const blendK = Math.min(wallThickness, strutDiameter) * 0.3;
   const latticeFn = buildLatticeEvaluator(params, opts.generationSeed);
   // Imported meshes grade from the inside of the shell only for shell + core.
@@ -1437,7 +1457,8 @@ export function buildAnalyticLattice(
   bounds: BoundingBox | null = null,
   generationSeed = DEFAULT_GENERATION_SEED,
 ): SdfFunction {
-  const { shellThickness, noShell, surfaceOnly, surfaceDepth, cellSize, wallThickness, strutDiameter, variant, latticeType } = params;
+  const { shellThickness, noShell, surfaceOnly, surfaceDepth, cellSize, wallThickness, strutDiameter, latticeType } = params;
+  const variant = effectiveVariant(params);
   const blendK = Math.min(wallThickness, strutDiameter) * 0.3;
   const latticeFn = buildLatticeEvaluator(params, generationSeed);
   // Analytic shapes grade from the inside of the shell whenever there is one.

@@ -1,3 +1,4 @@
+import { effectiveVariant } from '../../geometry/perforation';
 import { useStore } from '../../store/useStore';
 import { NumericInput } from '../NumericInput';
 import { Collapsible, PanelSection, Segmented, StepPanel } from '../PanelChrome';
@@ -68,7 +69,7 @@ export function ShellStep({ inputs }: { inputs: WorkflowInputs }) {
         )}
       </PanelSection>
 
-      {mode === 'shell' && params.variant === 'shell_core' && (
+      {mode === 'shell' && effectiveVariant(params) === 'shell_core' && (
         <Collapsible title="Escape holes" subtitle={params.escapeHoles ? 'On' : 'Off'} defaultOpen={params.escapeHoles}>
           <label className="check-label">
             <input

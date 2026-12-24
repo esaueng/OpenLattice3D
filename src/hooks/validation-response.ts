@@ -44,11 +44,17 @@ function isOptionalCount(value: unknown): boolean {
   return value === undefined || isCount(value);
 }
 
+function isOptionalDistance(value: unknown): boolean {
+  return value === undefined || (isFiniteNumber(value) && value >= 0);
+}
+
 function isOuterDeviation(value: unknown): boolean {
   return isRecord(value)
     && typeof value.passed === 'boolean'
     && isFiniteNumber(value.maxDeviation)
     && value.maxDeviation >= 0
+    && isOptionalDistance(value.maxShortfall)
+    && isOptionalDistance(value.maxEdgeShortfall)
     && isFiniteNumber(value.tolerance)
     && isOptionalCount(value.sampled);
 }

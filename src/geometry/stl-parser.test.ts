@@ -121,6 +121,27 @@ describe('parseSTL ascii', () => {
   endfacet
 endsolid test`;
 
+  const facetAt = (x: number) => `facet normal 0 0 1\nouter loop\nvertex ${x} 0 0\nvertex ${x + 1} 0 0\nvertex ${x} 1 0\nendloop\nendfacet\n`;
+  const parseText = (text: string) => parseSTL(new TextEncoder().encode(text).buffer as ArrayBuffer);
+
+  it('reads every solid in a multi-solid file', () => {
+    const mesh = parseText(`solid base\n${facetAt(0)}${facetAt(2)}endsolid base\nsolid lid\n${facetAt(4)}endsolid lid\n\nsolid\n${facetAt(6)}endsolid\n`);
+    expect(mesh.triCount).toBe(4);
+    expect([0, 1, 2, 3].map((i) => mesh.positions[i * 9])).toEqual([0, 2, 4, 6]);
+  });
+
+  it('does not mistake the word facet in a solid name for geometry', () => {
+    const mesh = parseText(`solid facet plate\n${facetAt(0)}endsolid facet plate\nsolid outer facet\n${facetAt(2)}endsolid outer facet`);
+    expect(mesh.triCount).toBe(2);
+  });
+
+  it('applies the triangle budget across solids and rejects a broken later solid', () => {
+    const second = `solid a\n${facetAt(0)}${facetAt(1)}endsolid a\nsolid b\n${facetAt(2)}endsolid b`;
+    expect(() => parseSTL(new TextEncoder().encode(second).buffer as ArrayBuffer, { ...DEFAULT_IMPORT_LIMITS, maxTriangles: 2 }))
+      .toThrow(/triangle count exceeds/);
+    expect(() => parseText(`solid a\n${facetAt(0)}endsolid a\nsolid b\nfacet normal 0 0 1\nouter loop\nvertex 0 0`)).toThrow(/STL parse failed at line/);
+  });
+
   it('parses an ASCII STL', () => {
     const mesh = parseSTL(new TextEncoder().encode(ascii).buffer as ArrayBuffer);
     expect(mesh.triCount).toBe(1);

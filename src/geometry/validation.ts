@@ -4,12 +4,16 @@ import type { MeshBVH } from './bvh';
 import type { LatticeParams, ValidationResult, ValidationWarning, ValidationWarningCode } from '../types/project';
 import type { MarchingCubesResult } from './marching-cubes';
 import { buildEdgeTopology, countEdgeDefects, findConnectedComponents } from './mesh-topology';
+import { shouldApplyEscapeHoles } from './escape-holes';
+import { effectiveVariant } from './perforation';
 import { sphereSdf } from './sample-shapes';
 import {
   checkAnalyticOuterDeviation,
   OUTER_DEVIATION_SAMPLE_COUNT,
+  withShortfall,
   type OuterDeviationMeasurement,
 } from './shape-deviation';
+import { measureSurfaceShortfall } from './surface-shortfall';
 
 /** Signed volume enclosed by a set of triangles (divergence theorem). */
 function signedVolumeOf(positions: Float32Array, triangles: number[]): number {
@@ -119,9 +123,20 @@ export function unmeasuredWarnings(
   return warnings;
 }
 
+/** Rounded sharp edges, shared by both validation paths. */
+export function deviationWarnings(outerDeviation: { maxEdgeShortfall?: number }, tolerance: number): ValidationWarning[] {
+  const rounded = outerDeviation.maxEdgeShortfall ?? 0;
+  return rounded > tolerance
+    ? [validationWarning(
+      'rounded-edges',
+      `Sharp edges come out up to ${rounded.toFixed(2)} mm short of the model (tolerance ${tolerance} mm)`,
+    )]
+    : [];
+}
+
 /** Process-specific warnings, shared by both validation paths. */
 export function processWarnings(params: LatticeParams): ValidationWarning[] {
-  return params.processPreset === 'FDM' && params.variant === 'implicit_conformal'
+  return params.processPreset === 'FDM' && effectiveVariant(params) === 'implicit_conformal'
     ? [validationWarning('fdm-open-lattice', FDM_OPEN_LATTICE_WARNING)]
     : [];
 }
@@ -209,6 +224,12 @@ export const MAX_THIN_POINTS = 400;
 // A malformed/non-closing field or very large model must not make a ray
 // unbounded. Exhausting this budget is unmeasured, never an invented thickness.
 const MAX_THICKNESS_MARCH_STEPS = 4096;
+// Smallest cosine between a ray and the surface normal where it leaves the
+// material. The two faces of a wall, strut or sharp wedge face roughly away
+// from each other; a ray leaving at more than 60 degrees from the normal has
+// clipped a blunt edge (such as a hole rim on a curved face), and the short
+// chord there is not a wall thickness.
+const MIN_EXIT_ALIGNMENT = 0.5;
 
 export function checkMinThickness(
   sdf: (x: number, y: number, z: number) => number,
@@ -293,6 +314,18 @@ export function checkMinThickness(
     if (!Number.isFinite(far) || !Number.isFinite(near)) continue;
     const thickness = far - near;
     if (thickness > 0) {
+      // Only a chord that would fail needs the extra field samples.
+      if (thickness < minRequired - 1e-3) {
+        const exit = sdfNormal(
+          sdf,
+          origin[0] + inward[0] * far,
+          origin[1] + inward[1] * far,
+          origin[2] + inward[2] * far,
+          gradientStep,
+        );
+        const alignment = exit ? exit[0] * inward[0] + exit[1] * inward[1] + exit[2] * inward[2] : 1;
+        if (alignment < MIN_EXIT_ALIGNMENT) continue;
+      }
       thicknesses.push(thickness);
       if (thickness < minRequired - 1e-3 && thinPoints.length < MAX_THIN_POINTS * 3) thinPoints.push(px, py, pz);
     }
@@ -328,10 +361,15 @@ export function topologyWarnings(
   if (disconnected.fragmentCount > 1) {
     warnings.push(validationWarning('multiple-bodies', `${disconnected.fragmentCount} separate solid bodies detected`));
   }
-  if (disconnected.voidCount > 0 && !params.escapeHoles) {
+  if (disconnected.voidCount > 0) {
+    // Escape holes do not clear the warning by being switched on: a void that is
+    // still enclosed in the finished mesh is one they did not open.
+    const voids = `${disconnected.voidCount} enclosed void network${disconnected.voidCount === 1 ? '' : 's'}`;
     warnings.push(validationWarning(
       'trapped-voids',
-      `${disconnected.voidCount} enclosed void network${disconnected.voidCount === 1 ? '' : 's'} and no escape holes: trapped powder/resin likely`,
+      shouldApplyEscapeHoles(params)
+        ? `${voids} not reached by the escape holes: trapped powder/resin likely`
+        : `${voids} and no escape holes: trapped powder/resin likely`,
     ));
   }
   if (disconnected.sliverCount > 0) {
@@ -350,6 +388,8 @@ export function runValidation(
   params: LatticeParams,
   originalBvh: MeshBVH | null,
   sphereRadius: number | null,
+  /** Points on the original mesh's surface; without them only outward deviation is measured. */
+  referencePoints: Float64Array | null = null,
 ): ValidationResult {
   // Outer deviation. Without a reference there is nothing to measure against:
   // report it as unmeasured (sampled 0, failing), never as a 0 mm pass.
@@ -358,6 +398,14 @@ export function runValidation(
     outerDeviation = checkSphereDeviation(result, sphereRadius, params.toleranceMm);
   } else if (originalBvh) {
     outerDeviation = checkOuterDeviation(result, originalBvh, params.toleranceMm);
+    if (referencePoints) {
+      const objectSdf = (x: number, y: number, z: number) => originalBvh.signedDistance([x, y, z]);
+      outerDeviation = withShortfall(
+        outerDeviation,
+        measureSurfaceShortfall(result, referencePoints, objectSdf, sdf, params),
+        params.toleranceMm,
+      );
+    }
   } else {
     outerDeviation = unmeasuredOuterDeviation();
   }
@@ -369,6 +417,7 @@ export function runValidation(
   const warnings = [
     ...unmeasuredWarnings(outerDeviation, minThickness, sphereRadius !== null || Boolean(originalBvh)),
     ...topologyWarnings(disconnected, params),
+    ...deviationWarnings(outerDeviation, params.toleranceMm),
     ...processWarnings(params),
   ];
 

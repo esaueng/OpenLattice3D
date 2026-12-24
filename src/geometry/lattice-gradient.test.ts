@@ -60,7 +60,9 @@ function characterizeField(params: LatticeParams, bvh: MeshBVH): string {
 }
 
 // Captured from the multiplicative implementation before graded density was
-// fixed. Gradient-off output must stay bit-identical.
+// fixed. Gradient-off output must stay bit-identical. The hexagon entries and
+// triangle:3 were recaptured when the honeycomb orientation and the skin modes
+// of those two types were corrected.
 const MODES: Array<Partial<LatticeParams>> = [
   {},
   { noShell: true },
@@ -77,8 +79,8 @@ const UNGRADED_FIELD_HASHES: Record<string, string> = {
   'bcc:0': 'daa4d17c', 'bcc:1': '48e76b07', 'bcc:2': 'ed56c89a', 'bcc:3': 'b359c064',
   'octet:0': '3bbddb85', 'octet:1': 'eb7bbb1c', 'octet:2': '8962775c', 'octet:3': 'a0f54039',
   'diamond:0': 'bb8f80e3', 'diamond:1': 'b9a9641d', 'diamond:2': '24f8ae05', 'diamond:3': '981cbcd7',
-  'hexagon:0': 'c08a8c33', 'hexagon:1': '5eceab90', 'hexagon:2': '5eceab90', 'hexagon:3': 'd1180e31',
-  'triangle:0': 'acd367c2', 'triangle:1': '94752dcb', 'triangle:2': 'b6dea06d', 'triangle:3': '5f198394',
+  'hexagon:0': 'cdac6ae7', 'hexagon:1': 'f00ebbc4', 'hexagon:2': 'f00ebbc4', 'hexagon:3': 'cdac6ae7',
+  'triangle:0': 'acd367c2', 'triangle:1': '94752dcb', 'triangle:2': 'b6dea06d', 'triangle:3': 'acd367c2',
   'voronoi:0': '29b538bb', 'voronoi:1': '9f913d3a', 'voronoi:2': 'c7e52981', 'voronoi:3': 'e2f0be26',
 };
 

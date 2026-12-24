@@ -13,6 +13,7 @@ import { useModelImport } from '../../hooks/useModelImport';
 import { NumericInput } from '../NumericInput';
 import { Collapsible, PanelSection, StepPanel } from '../PanelChrome';
 import { GridIcon } from '../icons';
+import { isPerforatedBand } from '../../geometry/perforation';
 import { LatticeThumbnail } from '../LatticeThumbnail';
 import { useRadioGroup } from '../../hooks/useRadioGroup';
 import type { WorkflowInputs } from '../workflow';
@@ -52,7 +53,7 @@ const LATTICE_FAMILIES: readonly { family: string; note: string; types: readonly
     family: 'Stochastic',
     note: 'Irregular, foam-like cells. The pattern is fixed by the generation seed.',
     types: [
-      { id: 'voronoi', label: 'Voronoi', description: 'Random foam cells, bone-like. Open cell, so it drains well.' },
+      { id: 'voronoi', label: 'Voronoi', description: 'Random foam cells, bone-like. Closed cells: each one can trap powder or resin.' },
       { id: 'spinodal', label: 'Spinodal', description: 'A smooth random sheet. Isotropic, open, no repeating cell.' },
     ],
   },
@@ -75,10 +76,8 @@ export function LatticeStep({ inputs }: { inputs: WorkflowInputs }) {
   const fitCellSize = effectiveCellSizes(store.params.cellSize, store.params.cellScale).largest;
   const cellsAcross = extents ? cellsAcrossShortestSide(extents.size, fitCellSize) : 0;
   const sheet = isSheetType(store.params.latticeType);
-  // Hexagon/triangle in conformal mode generate a perforated surface band that
-  // ignores the lattice field, so grading has nothing to thicken.
-  const perforatedBand = store.params.variant === 'implicit_conformal'
-    && (store.params.latticeType === 'hexagon' || store.params.latticeType === 'triangle');
+  // A perforated band ignores the lattice field, so grading has nothing to thicken.
+  const perforatedBand = isPerforatedBand(store.params);
   // One decimal keeps 0.07 from showing as 7.000000000000001.
   const gradientPercent = Math.round(store.params.gradientStrength * 1000) / 10;
   const nominalThickness = sheet ? store.params.wallThickness : store.params.strutDiameter;

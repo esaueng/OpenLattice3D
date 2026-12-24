@@ -47,6 +47,21 @@ describe('result notes', () => {
     expect(ESCAPE_HOLES_ACTION.params).toBeUndefined();
   });
 
+  it('points at the existing holes when voids survive them', () => {
+    const message = '2 enclosed void networks not reached by the escape holes: trapped powder/resin likely';
+    const v = validation({ warnings: [message], warningDetails: [{ code: 'trapped-voids', message }] });
+    expect(resultNotes(v, context({ escapeHoles: true }))[0].action).toEqual({ ...ESCAPE_HOLES_ACTION, label: 'Adjust escape holes' });
+  });
+
+  it('counts rounded edges as actionable and offers a finer grid', () => {
+    const message = 'Sharp edges come out up to 0.87 mm short of the model (tolerance 0.2 mm)';
+    const v = validation({ warnings: [message], warningDetails: [{ code: 'rounded-edges', message }] });
+    expect(actionableWarningCount(v)).toBe(1);
+    expect(resultNotes(v, context({ exportResolution: 1 }))[0]).toMatchObject({
+      kind: 'rounded-edges', actionable: true, action: { step: 'generate', controlId: 'export-resolution' },
+    });
+  });
+
   it('keeps negligible slivers and restated failures informational', () => {
     const v = validation({
       warnings: [
@@ -186,6 +201,12 @@ describe('check suggestions', () => {
     expect(walls?.action).toMatchObject({ label: 'Thicken walls', step: 'lattice', controlId: 'wall-thickness' });
     const shell = checkSuggestion('minThickness', thin, context({ shellThickness: 0.5 }));
     expect(shell?.action).toMatchObject({ step: 'shell', controlId: 'shell-thickness' });
+  });
+
+  it('says when the surface falls short rather than outside', () => {
+    const short = validation({ passed: false, outerDeviation: { passed: false, maxDeviation: 0, maxShortfall: 0.33, maxEdgeShortfall: 0.5, tolerance: 0.2, sampled: 900 } });
+    expect(checkSuggestion('outerDeviation', short, context({ exportResolution: 1 }))?.text).toMatch(/up to 0\.33 mm short of the model\. Raise/);
+    expect(checkSuggestion('outerDeviation', short, context({ exportResolution: 10 }))?.action).toMatchObject({ controlId: 'tolerance' });
   });
 
   it('asks for a finer run when a check could not be measured', () => {

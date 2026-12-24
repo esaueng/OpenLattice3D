@@ -165,7 +165,9 @@ are shared across tiles, so an edit re-queues every tile and the comparison stay
 like-for-like. Tiles show "Queued" until their run starts and the status bar reports how
 many of the twelve are done. Click a tile to make that lattice type active.
 
-Choosing Hexagon or Triangle switches to surface mode with its own recommended values;
+Choosing Hexagon or Triangle switches to a perforated surface band with its own recommended
+values. Strut Diameter is the least material kept between holes; holes that would leave less
+are shrunk or left out. In the other two modes both types fill the part with straight prisms;
 switching back restores what you had unless you changed it in the meantime.
 
 ### 4. Generate
@@ -195,13 +197,15 @@ density, mass or volume, thinnest feature, triangles), then the checks:
   after a run, the result on screen is kept but marked out of date in the status bar, the
   validation panel, and the export buttons until you regenerate. Cancelling a run keeps the
   previous result and its verdict.
-- **Outer Deviation**: max deviation from original surface vs. tolerance
+- **Outer Deviation**: how far the result reaches outside the original faces and how far it
+  falls short of them, vs. tolerance. Voxel sampling rounds sharp edges and corners, so those
+  are measured separately and reported as a warning when they exceed the tolerance.
 - **Min Thickness**: thinnest feature measured (must exceed min feature size)
 - **Manifold/Watertight**: printability check
 - **Connectivity**: counts separate solid bodies by the volume each closed surface encloses.
   A shell around a sheet lattice legitimately has one outer skin plus one inner surface per
-  enclosed void network; those are reported as enclosed voids (with a trapped-powder warning
-  when escape holes are off), not as fragments. Zero-volume slivers are listed as negligible.
+  enclosed void network; those are reported as enclosed voids, not as fragments, with a
+  trapped-powder warning for any void that is still enclosed, escape holes or not. Zero-volume slivers are listed as negligible.
 
 ### 6. Export
 
@@ -283,7 +287,8 @@ single-worker paths; see [the backend decision](./docs/performance/backend-decis
 5. Extract mesh via marching cubes at iso=0, drop disconnected fragments
 
 ### Validation
-- Outer deviation: sample surface points, measure signed distance to original
+- Outer deviation: sample the result for distance outside the original, and the original for
+  distance to the result where the design is solid
 - Min thickness: ray march inward along normals to measure wall/strut width
 - Manifold: edge-count analysis (each edge shared by exactly 2 triangles)
 - Connectivity: flood-fill on triangle adjacency graph

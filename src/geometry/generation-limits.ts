@@ -1,4 +1,5 @@
 import { MAX_MESH_TRIANGLES } from './mesh-limits';
+import { isPerforatedBand } from './perforation';
 import type { Vec3 } from './vec3';
 import type { LatticeParams } from '../types/project';
 
@@ -113,25 +114,25 @@ export const MAX_EXPORT_RESOLUTION_LEVEL = maxResolutionLevel('cpu-tiled');
  *
  * - Thin-feature removal is a morphological opening (a whole-volume distance
  *   transform); tiling it would make neighbouring seams disagree.
- * - Conformal hexagon/triangle surface lattices are built from a global set of
- *   relaxed surface samples in the generation worker and are not tiled.
+ * - Hexagon/triangle surface bands are built from a global set of relaxed
+ *   surface samples in the generation worker and are not tiled.
  *
- * Escape holes do not force the whole field: tile workers cut them into each
- * tile's samples from the whole grid's bounds, as the single path does.
+ * Escape holes do not force the whole field: they are part of the lattice
+ * field, placed from the object's bounds, on every path.
  */
 export function fullFieldRequirement(
-  params: Pick<LatticeParams, 'thinSectionFilter' | 'variant' | 'latticeType'>,
+  params: Pick<LatticeParams, 'thinSectionFilter' | 'variant' | 'latticeType' | 'surfaceOnly'>,
 ): string | null {
   if (params.thinSectionFilter > 0) return 'thin-feature removal needs the whole field in memory';
-  if (params.variant === 'implicit_conformal' && (params.latticeType === 'hexagon' || params.latticeType === 'triangle')) {
-    return 'conformal hexagon and triangle surface lattices are generated in a single worker';
+  if (isPerforatedBand(params)) {
+    return 'hexagon and triangle surface bands are generated in a single worker';
   }
   return null;
 }
 
 /** The path the generation worker will select for a model run (not the demo grid). */
 export function expectedGenerationPath(
-  params: Pick<LatticeParams, 'thinSectionFilter' | 'variant' | 'latticeType'>,
+  params: Pick<LatticeParams, 'thinSectionFilter' | 'variant' | 'latticeType' | 'surfaceOnly'>,
 ): GenerationPath {
   return fullFieldRequirement(params) === null ? 'cpu-tiled' : 'cpu-single';
 }

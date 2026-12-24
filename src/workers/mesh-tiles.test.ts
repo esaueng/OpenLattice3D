@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { MeshBVH } from '../geometry/bvh';
-import { cutEscapeHolesInField } from '../geometry/escape-holes';
 import {
   marchingCubesFromField,
   sampleSdfField,
@@ -58,8 +57,8 @@ interface Case {
 
 /**
  * The cpu-single imported-mesh sequence from lattice-worker.ts (tiling is
- * disabled under thin-section filtering, so no opening step): sample, cut
- * escape holes into the field, seal the grid boundary, extract.
+ * disabled under thin-section filtering, so no opening step): sample the field,
+ * which includes any escape holes, seal the grid boundary, extract.
  */
 function singleWorkerRaw(c: Case, vertexIds = false): MarchingCubesResult {
   const bvh = new MeshBVH(c.mesh.positions, c.mesh.normals, c.mesh.triCount);
@@ -67,7 +66,6 @@ function singleWorkerRaw(c: Case, vertexIds = false): MarchingCubesResult {
   const bounds = generationBounds(c.mesh, c.params);
   const cells: Vec3 = [c.resolution, c.resolution, c.resolution];
   const field = sampleSdfField(sdf, bounds, cells);
-  cutEscapeHolesInField(field, bounds, cells, c.params);
   sealFieldBoundary(field, cells, 0);
   return marchingCubesFromField(field, bounds, cells, 0, undefined, { vertexIds });
 }

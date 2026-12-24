@@ -1,6 +1,7 @@
 // What to do about a result: which validation warnings deserve attention and
 // the next step for each failing check. Pure so the advice is unit-tested; the
 // Results panel only renders it and wires the actions to the store.
+import { shouldApplyEscapeHoles } from '../geometry/escape-holes';
 import type { WorkflowStep } from '../store/useStore';
 import type { LatticeParams, ValidationResult, ValidationWarningCode } from '../types/project';
 import type { ModelExtents } from './model-summary';
@@ -19,6 +20,7 @@ export type ResultNoteKind =
   | 'trapped-voids'
   | 'thin-filter-skipped'
   | 'fdm-open-lattice'
+  | 'rounded-edges'
   | 'sliver'
   | 'repeats-check'
   | 'other';
@@ -46,6 +48,7 @@ const WARNING_CLASSES: Record<ValidationWarningCode, WarningClass> = {
   'trapped-voids': { kind: 'trapped-voids', actionable: true },
   'thin-filter-skipped': { kind: 'thin-filter-skipped', actionable: true },
   'fdm-open-lattice': { kind: 'fdm-open-lattice', actionable: true },
+  'rounded-edges': { kind: 'rounded-edges', actionable: true },
   'zero-volume-slivers': { kind: 'sliver', actionable: false },
   // These restate a check that already failed, or a check that has nothing to compare against.
   'multiple-bodies': { kind: 'repeats-check', actionable: false },
@@ -126,8 +129,12 @@ export function resultNotes(validation: ValidationResult, context?: GuidanceCont
   return codedWarnings(validation).map(({ code, message }) => {
     const { kind, actionable } = classifyWarning(code);
     let action: GuidanceAction | undefined;
-    if (kind === 'trapped-voids') action = ESCAPE_HOLES_ACTION;
-    if (kind === 'thin-filter-skipped' && context) {
+    if (kind === 'trapped-voids') {
+      action = context && shouldApplyEscapeHoles(context.runParams)
+        ? { ...ESCAPE_HOLES_ACTION, label: 'Adjust escape holes' }
+        : ESCAPE_HOLES_ACTION;
+    }
+    if ((kind === 'thin-filter-skipped' || kind === 'rounded-edges') && context) {
       action = raiseResolutionAction(suggestedResolution(context.runParams, context.extents), context.currentParams);
     }
     return { kind, ...(code ? { code } : {}), message, actionable, action };
@@ -159,6 +166,13 @@ export function checkSuggestion(check: CheckId, validation: ValidationResult, co
       if (validation.outerDeviation.passed) return null;
       if (validation.outerDeviation.sampled === 0) {
         return { text: 'Deviation could not be measured. Regenerate at a higher resolution.', action: raise };
+      }
+      const { maxShortfall, maxDeviation, tolerance } = validation.outerDeviation;
+      if (maxShortfall !== undefined && maxShortfall > tolerance && maxDeviation <= tolerance) {
+        const short = `The surface comes out up to ${maxShortfall.toFixed(2)} mm short of the model.`;
+        return raise
+          ? { text: `${short} Raise the resolution, or loosen the tolerance if that is acceptable.`, action: raise }
+          : { text: `${short} Already at the finest resolution; loosen the tolerance if that is acceptable.`, action: { label: 'Adjust tolerance', step: 'generate', controlId: 'tolerance' } };
       }
       return raise
         ? { text: 'Finer voxels follow the outer surface more closely. Raise the resolution, or loosen the tolerance if this deviation is acceptable.', action: raise }

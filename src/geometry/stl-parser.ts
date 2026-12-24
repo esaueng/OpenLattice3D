@@ -126,14 +126,32 @@ function parseASCIISTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh 
     return value;
   };
 
+  /** Whether the next token is `expected`, without consuming it. */
+  const nextIs = (expected: string): boolean => {
+    const savedOffset = offset;
+    const savedLine = line;
+    const token = nextToken();
+    offset = savedOffset;
+    line = savedLine;
+    return token !== null && token.value.toLowerCase() === expected;
+  };
+
   const positionValues: number[] = [];
   const normalValues: number[] = [];
   let facetCount = 0;
+  // Line of the last `solid`/`endsolid`: the rest of it is a free-form name,
+  // which may itself contain the word "facet".
+  let nameLine = 0;
   let token: { value: string; line: number } | null;
   while ((token = nextToken()) !== null) {
     const keyword = token.value.toLowerCase();
-    if (keyword === 'endsolid') break;
+    // A file may hold several solids, so `endsolid` does not end the scan.
+    if (keyword === 'solid' || keyword === 'endsolid') {
+      nameLine = token.line;
+      continue;
+    }
     if (keyword !== 'facet') continue;
+    if (token.line === nameLine && !nextIs('normal')) continue;
 
     // The position/normal arrays grow per facet, so enforce the triangle
     // budget during the scan instead of after unbounded growth.

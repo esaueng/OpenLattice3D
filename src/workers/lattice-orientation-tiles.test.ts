@@ -3,7 +3,6 @@
 // axis-aligned lattices.
 import { describe, expect, it } from 'vitest';
 import { MeshBVH } from '../geometry/bvh';
-import { cutEscapeHolesInField } from '../geometry/escape-holes';
 import { buildSampleShapeLattice } from '../geometry/lattice';
 import {
   marchingCubesFromField,
@@ -117,7 +116,6 @@ describe('rotated and stretched lattices across generation paths', () => {
 
     const singleBvh = new MeshBVH(mesh.positions, mesh.normals, mesh.triCount);
     const field = sampleSdfField(buildImportedMeshSdf(singleBvh, params, seed, [], []), bounds, cells);
-    cutEscapeHolesInField(field, bounds, cells, params);
     sealFieldBoundary(field, cells, 0);
     const single = marchingCubesFromField(field, bounds, cells, 0);
     expect(single.triCount).toBeGreaterThan(1000);

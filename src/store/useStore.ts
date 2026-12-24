@@ -54,7 +54,7 @@ export interface ImportNotice {
 
 /** Fields the polygon surface types (hexagon, triangle) overwrite when selected. */
 const POLYGON_OVERRIDE_KEYS = [
-  'cellSize', 'surfaceDepth', 'strutDiameter', 'minFeatureSize', 'toleranceMm',
+  'cellSize', 'surfaceDepth', 'strutDiameter', 'shellThickness', 'minFeatureSize', 'toleranceMm',
   'exportResolution', 'thinSectionFilter', 'variant', 'surfaceOnly', 'noShell',
 ] as const satisfies readonly (keyof LatticeParams)[];
 type PolygonOverrideBackup = Pick<LatticeParams, (typeof POLYGON_OVERRIDE_KEYS)[number]>;
@@ -411,9 +411,11 @@ function paramsForType(base: LatticeParams, type: LatticeType): LatticeParams {
     surfaceOnly: isPolygonSurface ? true : base.surfaceOnly,
     noShell: isPolygonSurface ? false : base.noShell,
     ...(isPolygonSurface ? {
-      cellSize: 4,
-      surfaceDepth: 5,
-      strutDiameter: 1.8,
+      // Walls, band and skin all meet the 2 mm minimum they are checked against.
+      cellSize: 5,
+      surfaceDepth: 2.5,
+      strutDiameter: 2,
+      shellThickness: 2,
       minFeatureSize: 2,
       toleranceMm: 0.2,
       exportResolution: 5,

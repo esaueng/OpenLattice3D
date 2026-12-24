@@ -22,6 +22,7 @@ import {
   sampleSphereRadius,
 } from '../geometry/sample-shapes';
 import { MeshBVH } from '../geometry/bvh';
+import { isPerforatedBand, layoutPerforations, perforationGeometry } from '../geometry/perforation';
 import { closeExtractedBoundaryLoops } from '../geometry/mesh-repair';
 import {
   cutEscapeHolesInField,
@@ -310,51 +311,6 @@ function relaxSurfaceSamples(
   return samples;
 }
 
-
-function applyAdaptiveHoleScales(samples: SurfaceHexSample[], spacing: number): SurfaceHexSample[] {
-  if (samples.length === 0) return samples;
-  const cell = Math.max(0.1, spacing);
-  const grid = new Map<string, SurfaceHexSample[]>();
-  for (const sample of samples) {
-    const key = `${Math.floor(sample.pos[0] / cell)},${Math.floor(sample.pos[1] / cell)},${Math.floor(sample.pos[2] / cell)}`;
-    const bucket = grid.get(key);
-    if (bucket) bucket.push(sample);
-    else grid.set(key, [sample]);
-  }
-
-  for (const sample of samples) {
-    const base = sample.pos;
-    const cx = Math.floor(base[0] / cell);
-    const cy = Math.floor(base[1] / cell);
-    const cz = Math.floor(base[2] / cell);
-    let nearest = Infinity;
-
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dz = -1; dz <= 1; dz++) {
-          const key = `${cx + dx},${cy + dy},${cz + dz}`;
-          const bucket = grid.get(key);
-          if (!bucket) continue;
-          for (const other of bucket) {
-            if (other === sample) continue;
-            const d = length(sub(base, other.pos));
-            if (d > 1e-6 && d < nearest) nearest = d;
-          }
-        }
-      }
-    }
-
-    if (!Number.isFinite(nearest)) {
-      sample.holeScale = 1.0;
-      continue;
-    }
-    // 0.866 = 2*cos(30°)/2 packing-safe factor for neighboring hex inradii
-    const targetScale = (nearest / spacing) * 0.86;
-    sample.holeScale = Math.max(0.72, Math.min(1.0, targetScale));
-  }
-  return samples;
-}
-
 self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
   const msg = e.data;
 
@@ -394,6 +350,9 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
       let objectSdf: ((x: number, y: number, z: number) => number) | null = null;
       let surfaceHexSdf: SdfFunction | null = null;
       let bounds: { min: Vec3; max: Vec3 };
+      // The object's own box, without the sampling grid's padding: escape holes
+      // are placed on it so every path and the viewer preview agree.
+      let objectBounds: { min: Vec3; max: Vec3 } | null = null;
       let sphereRadius: number | null = null;
       let thinFilterSkipped: string | null = null;
       let bvh: MeshBVH | null = null;
@@ -401,7 +360,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
 
       const isDemoGrid = Boolean(msg.demoMode);
       const shape = isDemoGrid ? null : (msg.sampleShape || (msg.sphereMode ? 'sphere' : null));
-      const isSurfacePolygon = !isDemoGrid && params.variant === 'implicit_conformal' && (params.latticeType === 'hexagon' || params.latticeType === 'triangle');
+      const isSurfacePolygon = !isDemoGrid && isPerforatedBand(params);
 
       if (isDemoGrid) {
         const pad = params.cellSize * 0.5;
@@ -468,6 +427,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         const requestedRadius = msg.sphereRadius ?? 0;
         if (shape === 'sphere') sphereRadius = sampleSphereRadius(requestedRadius);
         bounds = sampleShapeBounds(shape, requestedRadius, pad);
+        objectBounds = sampleShapeBounds(shape, requestedRadius, 0);
         objectSdf = sampleShapeObjectSdf(shape, requestedRadius);
         sdf = isSurfacePolygon
           ? objectSdf
@@ -524,7 +484,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
             project: (p) => projectToSurfaceSdf(objectSdf!, p, params.cellSize),
           };
           relaxSurfaceSamples(target, params.cellSize * 0.95, 10, 0.35);
-          applyAdaptiveHoleScales(surfaceSamples, params.cellSize);
+          surfaceSamples = layoutPerforations(surfaceSamples, objectSdf!, perforationGeometry(params));
           surfaceHexSdf = buildSurfaceHexLattice(objectSdf!, fieldParams, surfaceSamples);
         }
       } else {
@@ -549,6 +509,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
           }
         }
         const pad = params.cellSize * 0.5;
+        objectBounds = { min: mn, max: mx };
         bounds = {
           min: [mn[0] - pad, mn[1] - pad, mn[2] - pad],
           max: [mx[0] + pad, mx[1] + pad, mx[2] + pad],
@@ -593,7 +554,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
             },
           };
           relaxSurfaceSamples(target, params.cellSize * 0.95, 10, 0.35);
-          applyAdaptiveHoleScales(surfaceSamples, params.cellSize);
+          surfaceSamples = layoutPerforations(surfaceSamples, objectSdf!, perforationGeometry(params));
           surfaceHexSdf = buildSurfaceHexLattice(objectSdf!, fieldParams, surfaceSamples);
         }
       }
@@ -747,8 +708,10 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         }
       }
 
-      if (!isDemoGrid) {
-        cutEscapeHolesInField(field, bounds, cells, params);
+      // Every other field already has its holes; only the opening above needs
+      // them left out of the field and cut afterwards.
+      if (fieldParams !== params && objectBounds) {
+        cutEscapeHolesInField(field, bounds, cells, params, objectBounds);
       }
       sealFieldBoundary(field, cells, 0);
 

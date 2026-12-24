@@ -4,6 +4,9 @@
 // parameters, whether explicit or absent (older saved params), must keep
 // producing bit-identical fields on every builder path. A golden may only
 // change together with an intentional, documented change to generated output.
+// Changed since capture: the hexagon prisms were turned 30 degrees so that
+// neighbouring cells share a wall, and hexagon/triangle without a surface band
+// use the shell-and-core layout whatever variant is stored.
 // Print fresh values with
 //   CAPTURE_LATTICE_IDENTITY_GOLDENS=1 npx vitest run <this file> --silent=false
 //
@@ -143,13 +146,13 @@ const GOLDEN: Record<string, string> = {
   'diamond/noShell': '267eedeb:e880162a:-:e880162a:-',
   'diamond/surfaceOnly': '267eedeb:c4c7f1ba:-:c4c7f1ba:-',
   'diamond/graded': '267eedeb:cc51e5a8:-:cc51e5a8:-',
-  'hexagon/shell_core': 'ad5365bd:c4225168:-:c4225168:-',
-  'hexagon/implicit_conformal': 'ad5365bd:5bb57d21:-:5bb57d21:-',
-  'hexagon/noShell': 'ad5365bd:3fd9f51f:-:3fd9f51f:-',
-  'hexagon/surfaceOnly': 'ad5365bd:54741faf:-:54741faf:-',
-  'hexagon/graded': 'ad5365bd:ea6f7e65:-:ea6f7e65:-',
+  'hexagon/shell_core': '4d679739:81423799:-:81423799:-',
+  'hexagon/implicit_conformal': '4d679739:81423799:-:81423799:-',
+  'hexagon/noShell': '4d679739:8b63e63c:-:8b63e63c:-',
+  'hexagon/surfaceOnly': '4d679739:e200e9c9:-:e200e9c9:-',
+  'hexagon/graded': '4d679739:0427644d:-:0427644d:-',
   'triangle/shell_core': 'd24d3558:dc5636fd:-:dc5636fd:-',
-  'triangle/implicit_conformal': 'd24d3558:0f87c9a5:-:0f87c9a5:-',
+  'triangle/implicit_conformal': 'd24d3558:dc5636fd:-:dc5636fd:-',
   'triangle/noShell': 'd24d3558:f430e463:-:f430e463:-',
   'triangle/surfaceOnly': 'd24d3558:38dd9ccd:-:38dd9ccd:-',
   'triangle/graded': 'd24d3558:de226b8a:-:de226b8a:-',

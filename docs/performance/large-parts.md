@@ -63,36 +63,31 @@ single predicate used by the worker, preflight and the resolution select.
 | Feature | Whole field? | Why |
 | --- | --- | --- |
 | Thin-feature removal (`thinSectionFilter > 0`) | **yes, forces cpu-single** | `openField` is a morphological opening (whole-volume distance transform). Per-tile opening would need halos of the opening radius, and seams would disagree. |
-| Conformal hexagon/triangle surface lattices | **yes, forces cpu-single** | The field is built from a global set of relaxed, Poisson-sampled surface points in the generation worker. It is not a whole-field operation as such, but it is not tiled yet. |
+| Hexagon/triangle surface bands | **yes, forces cpu-single** | The field is built from a global set of relaxed, Poisson-sampled surface points in the generation worker. It is not a whole-field operation as such, but it is not tiled yet. |
 | Comparison (demo) grid | cpu-single | It has its own resolution mapping, clamped to level 10. |
-| Escape holes | no | `cutEscapeHolesInField` is per sample. Imported-mesh tiles already cut holes from the whole grid's bounds (`mesh-tiles.ts`). Procedural tiles now do the same (`shape-tiles.ts`, below). |
+| Escape holes | no | Part of the lattice field (`withEscapeHoles`), placed once from the object's own bounds. `cutEscapeHolesInField` runs only after thin-feature removal, at the same centres. |
 | Boundary seal | no | `sealFieldBoundary` touches only samples on the grid's outer faces. Tiles seal the samples they hold that lie on those faces. |
 | Sparse skipping, gradients, keep-in/keep-out, Voronoi/spinodal seeds | no | Per-sample, or deterministic from the seed and the whole-grid bounds. |
 | `closeBoundaryLoops` | no field | Runs on the merged soup (memory below). |
 
-### Procedural tiles: escape holes and seal
+### Tiles: escape holes and seal
 
-Before this change a procedural (sample-shape) tile ran
-`marchingCubesRectangular` on the lattice SDF. That SDF already subtracts
-escape holes placed from the object bounds (`withEscapeHoles`). The
-single-worker path then also cuts holes placed from the padded grid bounds
-(`cutEscapeHolesInField`) and seals the grid boundary. With two or more holes,
-the two placements differ, so the tiled mesh lacked the grid-placed holes the
-single path cut.
+Every lattice field subtracts its escape holes itself, at centres resolved from
+the object's own bounding box, which is also what the viewer previews. Tiles
+therefore need no hole step of their own. They seal samples on the grid's outer
+faces, for which `LatticeTileJob` carries `gridCells` and `origin`.
 
-`computeShapeTile` (`src/workers/shape-tiles.ts`) now samples the tile, cuts the
-grid-placed holes into the tile's samples, seals samples on the grid's outer
-faces, and extracts. `LatticeTileJob` carries `gridBounds`, `gridCells` and
-`origin` for this.
+Earlier versions cut a second set of holes into the sampled field at centres
+resolved from the padded grid. Automatic placement scales with the box, so the
+two sets did not coincide and the finished holes were larger than requested.
 
-- **Unchanged output:** when escape holes are off and the padded bounds keep
-  the seal a no-op (the default), each tile is byte-identical to the former
-  kernel (`large-grid.test.ts`).
-- **Changed output:** procedural tiled runs with escape holes now match the
-  single path to rounding (triangle count within 0.1%, volume within 0.01%).
-  Tile samples come from tile bounds, so their float bits can differ slightly
-  from the whole grid's. Before the change the volume differed by more than
-  0.1%.
+- **Unchanged output:** when the padded bounds keep the seal a no-op (the
+  default), each procedural tile is byte-identical to
+  `marchingCubesRectangular` over its bounds (`large-grid.test.ts`).
+- **Tiled against single:** procedural tiles sample at tile, not grid,
+  coordinates, so float bits can differ slightly (triangle count within 0.1%,
+  volume within 0.01%). Imported-mesh tiles are byte-identical to the single
+  path.
 
 ## Memory model
 

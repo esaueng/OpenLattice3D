@@ -98,6 +98,38 @@ describe('minimum-thickness validation against known solids', () => {
   });
 });
 
+describe('thickness rays that clip an edge', () => {
+  /** One tiny triangle at a point, so exactly one ray starts there. */
+  const probe = (x: number, y: number, z: number): MarchingCubesResult => ({
+    positions: new Float32Array([x, y - 1e-3, z - 1e-3, x, y + 1e-3, z - 1e-3, x, y, z + 2e-3]),
+    normals: new Float32Array(3), triCount: 1,
+  });
+
+  it('does not read a hole rim on a curved face as a thin wall', () => {
+    // A 4 mm hole along z through a solid ball: a ray leaving the hole wall just
+    // under the surface runs almost parallel to it and exits after a short chord.
+    const sdf = (x: number, y: number, z: number) => Math.max(Math.hypot(x, y, z) - 5, 2 - Math.hypot(x, y));
+    const z = 4.5;
+    const chord = Math.sqrt(5 * 5 - z * z) - 2;
+    expect(chord).toBeLessThan(0.8);
+    expect(checkMinThickness(sdf, probe(2, 0, z), 0.8, 1).sampled).toBe(0);
+    // Halfway down, the same hole wall has real material behind it.
+    expect(checkMinThickness(sdf, probe(2, 0, 0), 0.8, 1).absoluteMin).toBeCloseTo(3, 3);
+  });
+
+  it('still fails thin struts, thin curved walls and sharp wedges', () => {
+    const strut = (x: number, y: number) => Math.hypot(x, y) - 0.25;
+    expect(checkMinThickness(strut, probe(0.25, 0, 0), 0.8, 1)).toMatchObject({ passed: false, sampled: 1 });
+    const tube = (x: number, y: number) => Math.abs(Math.hypot(x, y) - 5) - 0.2;
+    expect(checkMinThickness(tube, probe(5.2, 0, 0), 0.8, 1).absoluteMin).toBeCloseTo(0.4, 3);
+    // A 40 degree wedge along z, 0.8 mm from its tip.
+    const half = (20 * Math.PI) / 180;
+    const wedge = (x: number, y: number) => Math.abs(x) * Math.cos(half) - y * Math.sin(half);
+    const result = checkMinThickness(wedge, probe(0.8 * Math.tan(half), 0.8, 0), 0.8, 1);
+    expect(result).toMatchObject({ passed: false, sampled: 1 });
+  });
+});
+
 describe('unmeasurable thickness', () => {
   it('fails topology, connectivity, and overall validation for an empty mesh', () => {
     const result = runValidation(
@@ -203,7 +235,15 @@ describe('coded validation warnings', () => {
     expect(topologyWarnings(counts(1, 2, 0), DEFAULT_PARAMS)).toEqual([
       { code: 'trapped-voids', message: '2 enclosed void networks and no escape holes: trapped powder/resin likely' },
     ]);
-    expect(topologyWarnings(counts(1, 2, 0), { ...DEFAULT_PARAMS, escapeHoles: true })).toEqual([]);
+    // Voids that survive escape holes are the ones the holes missed.
+    expect(topologyWarnings(counts(1, 45, 0), { ...DEFAULT_PARAMS, escapeHoles: true })).toEqual([
+      { code: 'trapped-voids', message: '45 enclosed void networks not reached by the escape holes: trapped powder/resin likely' },
+    ]);
+    expect(topologyWarnings(counts(1, 0, 0), { ...DEFAULT_PARAMS, escapeHoles: true })).toEqual([]);
+    // Switched on, but the open layout has no skin to cut them into.
+    expect(topologyWarnings(counts(1, 1, 0), { ...DEFAULT_PARAMS, escapeHoles: true, noShell: true })).toEqual([
+      { code: 'trapped-voids', message: '1 enclosed void network and no escape holes: trapped powder/resin likely' },
+    ]);
     expect(topologyWarnings(counts(1, 0, 1), DEFAULT_PARAMS)).toEqual([
       { code: 'zero-volume-slivers', message: '1 zero-volume sliver (negligible, but present in the export)' },
     ]);

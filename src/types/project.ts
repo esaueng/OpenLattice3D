@@ -105,7 +105,7 @@ export const VALIDATION_WARNING_CODES = [
   'thickness-unmeasured',
   /** More than one solid body (restates a failed connectivity check). */
   'multiple-bodies',
-  /** Enclosed voids without escape holes: trapped powder or resin. */
+  /** Enclosed voids no escape hole opens: trapped powder or resin. */
   'trapped-voids',
   /** Zero-volume closed surfaces; negligible but exported. */
   'zero-volume-slivers',
@@ -113,6 +113,8 @@ export const VALIDATION_WARNING_CODES = [
   'fdm-open-lattice',
   /** The thin-section filter was skipped because the grid is too coarse. */
   'thin-filter-skipped',
+  /** Sharp edges or corners are rounded by more than the tolerance. */
+  'rounded-edges',
 ] as const;
 
 export type ValidationWarningCode = typeof VALIDATION_WARNING_CODES[number];
@@ -130,7 +132,12 @@ export interface ValidationResult {
   passed: boolean;
   outerDeviation: {
     passed: boolean;
+    /** Largest distance (mm) the result reaches outside the model. */
     maxDeviation: number;
+    /** Largest distance (mm) the result falls short of the model's faces. Absent when not measured and on older results. */
+    maxShortfall?: number;
+    /** The same at sharp edges and corners; warned about, but not part of `passed`. */
+    maxEdgeShortfall?: number;
     tolerance: number;
     /** Surface samples measured; 0 means deviation could not be measured. Absent on older results. */
     sampled?: number;
