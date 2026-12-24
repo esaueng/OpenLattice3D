@@ -5,7 +5,7 @@ import type { BoundingBox, LatticeParams, ValidationResult, ValidationWarning, V
 import type { MarchingCubesResult } from './marching-cubes';
 import { buildEdgeTopology, countEdgeDefects, findConnectedComponents } from './mesh-topology';
 import { escapeHolesSdf, resolveEscapeHoleCenters, shouldApplyEscapeHoles } from './escape-holes';
-import { effectiveVariant, isPerforatedBand } from './perforation';
+import { effectiveVariant, isPerforatedBand, perforationGeometry } from './perforation';
 import { sampleShapeBounds, sphereSdf, type ObjectSdf } from './sample-shapes';
 import {
   checkAnalyticOuterDeviation,
@@ -241,8 +241,8 @@ const FOLLOWING_FACE_ALIGNMENT = 0.95;
 /** Holes a design cuts through the faces of its object on purpose. */
 export interface PerforatedFaces {
   object: ObjectSdf;
-  /** Negative inside the holes; null in a perforated band, where every face that does not follow the object is a hole wall. */
-  holes: ObjectSdf | null;
+  /** Whether a point on the finished surface lies on the wall of a hole, within a tolerance in mm. */
+  onHoleWall: (point: Vec3, tolerance: number) => boolean;
 }
 
 /** The holes these parameters cut through the object's faces, or null when they cut none. */
@@ -252,12 +252,24 @@ export function perforatedFaces(
   params: LatticeParams,
 ): PerforatedFaces | null {
   if (!object) return null;
-  if (isPerforatedBand(params)) return { object, holes: null };
+  if (isPerforatedBand(params)) {
+    // The band has one face on the object and one at its full depth; holes make up all other walls.
+    const { bandDepth } = perforationGeometry(params);
+    return {
+      object,
+      onHoleWall: ([x, y, z], tolerance) => {
+        const distance = object(x, y, z);
+        return Math.abs(distance) > tolerance && Math.abs(distance + bandDepth) > tolerance;
+      },
+    };
+  }
   if (!objectBounds || !shouldApplyEscapeHoles(params)) return null;
   const centers = resolveEscapeHoleCenters(objectBounds, params);
   return {
     object,
-    holes: (x, y, z) => escapeHolesSdf(x, y, z, centers, params.escapeHoleAxis, params.escapeHoleDiameter),
+    onHoleWall: ([x, y, z], tolerance) => (
+      Math.abs(escapeHolesSdf(x, y, z, centers, params.escapeHoleAxis, params.escapeHoleDiameter)) < tolerance
+    ),
   };
 }
 
@@ -292,15 +304,14 @@ export function checkMinThickness(
   if (!Number.isFinite(maxDepth)) return unavailable;
   const gradientStep = Math.max(1e-4, minRequired * 0.01);
   /** Whether a chord with these ends and surface normals runs between a hole's wall and a face that follows the object. */
-  const cutsRim = ({ object, holes }: PerforatedFaces, a: Vec3, normalA: Vec3, b: Vec3, normalB: Vec3): boolean => {
-    const follows = ([x, y, z]: Vec3, normal: Vec3): boolean => {
-      const face = sdfNormal(object, x, y, z, gradientStep);
-      return face !== null
-        && Math.abs(face[0] * normal[0] + face[1] * normal[1] + face[2] * normal[2]) > FOLLOWING_FACE_ALIGNMENT;
-    };
-    const faceA = follows(a, normalA), faceB = follows(b, normalB);
-    const wall = ([x, y, z]: Vec3, face: boolean) => (holes ? Math.abs(holes(x, y, z)) < gradientStep : !face);
-    return (faceA && wall(b, faceB)) || (faceB && wall(a, faceA));
+  const cutsRim = ({ object, onHoleWall }: PerforatedFaces, a: Vec3, normalA: Vec3, b: Vec3, normalB: Vec3): boolean => {
+    const wallA = onHoleWall(a, gradientStep);
+    // Between two holes, or between two faces, a short chord is a thin part.
+    if (wallA === onHoleWall(b, gradientStep)) return false;
+    const [point, normal] = wallA ? [b, normalB] : [a, normalA];
+    const face = sdfNormal(object, point[0], point[1], point[2], gradientStep);
+    return face !== null
+      && Math.abs(face[0] * normal[0] + face[1] * normal[1] + face[2] * normal[2]) > FOLLOWING_FACE_ALIGNMENT;
   };
   const thicknesses: number[] = [];
   // Where the thin rays start, so the viewer can point at them.

@@ -4,7 +4,7 @@ import { buildAnalyticLattice, buildSurfaceHexLattice, hexagonPrismSDF, type Sur
 import { marchingCubes } from './marching-cubes';
 import { effectiveVariant, isPerforatedBand, layoutPerforations, perforationGeometry } from './perforation';
 import { sampleShapeBounds, sampleShapeObjectSdf } from './sample-shapes';
-import { checkMinThickness, checkTopology } from './validation';
+import { checkMinThickness, checkTopology, perforatedFaces } from './validation';
 import { useStore } from '../store/useStore';
 import { DEFAULT_PARAMS, type LatticeParams, type SampleShape } from '../types/project';
 import { SAMPLE_SHAPE_DIMENSIONS } from './sample-shapes';
@@ -156,7 +156,7 @@ describe('perforation layout', () => {
     const holes = layoutPerforations(shapeSamples(shape, params, 320), object, perforationGeometry(params));
     const sdf = buildSurfaceHexLattice(object, params, holes);
     const mesh = marchingCubes(sdf, sampleShapeBounds(shape, 25, params.cellSize * 0.5), 96);
-    const thickness = checkMinThickness(sdf, mesh, params.minFeatureSize, 600, undefined, { object, holes: null });
+    const thickness = checkMinThickness(sdf, mesh, params.minFeatureSize, 600, undefined, perforatedFaces(object, null, params));
     expect(thickness.absoluteMin).toBeGreaterThanOrEqual(params.minFeatureSize - 1e-3);
     expect(thickness.passed).toBe(true);
     const { manifold, disconnected } = checkTopology(mesh);
@@ -212,5 +212,19 @@ describe('perforating thin parts', () => {
       .map(([x, y, z]) => ({ pos: [x * 15, y * 15, z * 15], normal: [x, y, z] }));
     const holes = layoutPerforations(samples, shell, geometry);
     expect(holes.map((hole) => hole.holeScale)).toEqual([1, 1, 1, 1, 1, 1]);
+  });
+
+  it('measures a thin plate with few distance queries', () => {
+    const geometry = perforationGeometry({ latticeType: 'hexagon', cellSize: 5, strutDiameter: 2, surfaceDepth: 2.5 });
+    const plate = box(50, 50, 0.06);
+    let queries = 0;
+    const counted = (x: number, y: number, z: number) => { queries++; return plate(x, y, z); };
+    const samples: SurfaceHexSample[] = [];
+    for (let x = -40; x <= 40; x += 8) for (let y = -40; y <= 40; y += 8) samples.push({ pos: [x, y, 0.06], normal: [0, 0, 1] });
+    const holes = layoutPerforations(samples, counted, geometry);
+    expect(holes).toHaveLength(samples.length);
+    expect(holes.every((hole) => hole.holeScale === 1)).toBe(true);
+    // One query per probe step, and not a search through the plate at each of them.
+    expect(queries / samples.length).toBeLessThan(700);
   });
 });

@@ -124,19 +124,23 @@ describe('thickness rays that clip an edge', () => {
   });
 
   it('gives only the hole rims of a perforated band more room, not its own thin parts', () => {
+    const band: LatticeParams = {
+      ...DEFAULT_PARAMS, latticeType: 'hexagon', variant: 'implicit_conformal', surfaceOnly: true, surfaceDepth: 2.5,
+    };
     // On a tighter curve the rim sharpens to 64 degrees.
     const ball = (x: number, y: number, z: number) => Math.hypot(x, y, z) - 5;
+    const ballFaces = perforatedFaces(ball, null, band);
     const rim = probe(2, 0, 4.5);
     expect(checkMinThickness(drilledBall(5), rim, 0.8, 1).passed).toBe(false);
-    expect(checkMinThickness(drilledBall(5), rim, 0.8, 1, undefined, { object: ball, holes: null }).sampled).toBe(0);
+    expect(checkMinThickness(drilledBall(5), rim, 0.8, 1, undefined, ballFaces).sampled).toBe(0);
     // Two faces of the object meeting at 64 degrees are thin in a band as well.
     const half = (32 * Math.PI) / 180;
     const wedge = (x: number, y: number) => Math.abs(x) * Math.cos(half) - y * Math.sin(half);
     const tip = probe(0.2 * Math.tan(half), 0.2, 0);
-    expect(checkMinThickness(wedge, tip, 0.8, 1, undefined, { object: wedge, holes: null })).toMatchObject({ passed: false, sampled: 1 });
+    expect(checkMinThickness(wedge, tip, 0.8, 1, undefined, perforatedFaces(wedge, null, band))).toMatchObject({ passed: false, sampled: 1 });
     // So is a thin wall between two holes.
     const holes = (x: number, y: number, z: number) => Math.max(ball(x, y, z), 2 - Math.hypot(x - 2.2, y), 2 - Math.hypot(x + 2.2, y));
-    expect(checkMinThickness(holes, probe(0.2, 0, 0), 0.8, 1, undefined, { object: ball, holes: null }).absoluteMin).toBeCloseTo(0.4, 3);
+    expect(checkMinThickness(holes, probe(0.2, 0, 0), 0.8, 1, undefined, ballFaces).absoluteMin).toBeCloseTo(0.4, 3);
   });
 
   it('passes a solid ball with an escape hole, whose rim is no thin wall', () => {
@@ -165,9 +169,30 @@ describe('thickness rays that clip an edge', () => {
     const holes: LatticeParams = { ...DEFAULT_PARAMS, escapeHoles: true, escapeHoleCount: 1, escapeHoleDiameter: 6, escapeHoleAxis: 'z' };
     expect(perforatedFaces(object, bounds, DEFAULT_PARAMS)).toBeNull();
     expect(perforatedFaces(null, null, holes)).toBeNull();
-    expect(perforatedFaces(object, bounds, holes)!.holes!(3, 0, 9)).toBeCloseTo(0, 9);
-    expect(perforatedFaces(object, bounds, { ...holes, latticeType: 'hexagon', variant: 'implicit_conformal', surfaceOnly: true }))
-      .toEqual({ object, holes: null });
+    const escape = perforatedFaces(object, bounds, holes)!;
+    expect(escape.onHoleWall([3, 0, 9], 1e-6)).toBe(true);
+    expect(escape.onHoleWall([9, 0, 15], 1e-6)).toBe(false);
+    const band = perforatedFaces(object, bounds, {
+      ...holes, latticeType: 'hexagon', variant: 'implicit_conformal', surfaceOnly: true, surfaceDepth: 2.5,
+    })!;
+    // The cube spans 30 mm: the band's faces lie at z = 15 and z = 12.5.
+    expect([15, 14, 12.5].map((z) => band.onHoleWall([0, 0, z], 1e-6))).toEqual([false, true, false]);
+  });
+
+  it('measures the wall between two escape holes, even where one of them runs along the object', () => {
+    // Deep inside a ball the wall of a hole can face the way the ball does.
+    const params: LatticeParams = {
+      ...DEFAULT_PARAMS, minFeatureSize: 1.1, shellThickness: 10, escapeHoles: true, escapeHoleDiameter: 4, escapeHoleAxis: 'z',
+      escapeHolePlacement: 'manual', escapeHoleManualCenters: [0, 0, 0, 3.6, 1.907878, 0],
+    };
+    const ball = (x: number, y: number, z: number) => Math.hypot(x, y, z) - 10;
+    const sdf = (x: number, y: number, z: number) => Math.max(
+      ball(x, y, z), 2 - Math.hypot(x, y), 2 - Math.hypot(x - 3.6, y - 1.907878),
+    );
+    const faces = perforatedFaces(ball, sampleShapeBounds('sphere', 10, 0), params);
+    const between = checkMinThickness(sdf, probe(2, 0, 0), 1.1, 1, undefined, faces);
+    expect(between.absoluteMin).toBeCloseTo(1, 3);
+    expect(between.passed).toBe(false);
   });
 
   it('still fails thin struts, thin curved walls and sharp wedges', () => {

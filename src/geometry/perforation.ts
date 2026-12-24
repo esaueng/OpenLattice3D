@@ -119,23 +119,26 @@ function edgeLimitedScale(
   // probe follows the wall: it accepts material anywhere on the way down.
   const thinWall = sdfBelow(0, 0, depth) > -0.5 * depth;
   let level = depth;
+  /** Distance from the material's faces where the probe last settled in a thin wall. */
+  let settled = Infinity;
   /** How deep inside material the probe is beside the hole axis; 0 where there is none. */
   const materialAt = (a: number, b: number): number => {
-    const inside = level < 0 ? 0 : -sdfBelow(a, b, level);
-    if (!thinWall || inside > shortestStep) return Math.max(0, inside);
+    const inside = -sdfBelow(a, b, level);
+    // A thin wall is searched again only where it has drifted away from the probe.
+    if (!thinWall || inside > 0.5 * settled) return Math.max(0, inside);
     for (let d = 0; d <= depth;) {
       const outside = sdfBelow(a, b, d);
       if (outside < 0) {
         // Settle near the middle of the wall, where the next steps are longest.
         level = d;
-        let best = -outside;
-        for (let next = d + best; next <= depth; next += best) {
+        settled = -outside;
+        for (let next = d + settled; next <= depth; next += settled) {
           const deeper = -sdfBelow(a, b, next);
-          if (deeper <= best) break;
-          best = deeper;
+          if (deeper <= settled) break;
+          settled = deeper;
           level = next;
         }
-        return best;
+        return settled;
       }
       // The surface is at least this far away, so nothing is stepped over.
       d += Math.max(outside, depth / PROBE_STEPS);
@@ -148,7 +151,9 @@ function edgeLimitedScale(
   for (let probe = 0; probe < EDGE_PROBES; probe++) {
     const angle = (2 * Math.PI * probe) / EDGE_PROBES;
     const c = Math.cos(angle), s = Math.sin(angle);
-    if (thinWall) level = -1;
+    // Every probe starts from the hole axis.
+    level = depth;
+    settled = Infinity;
     let solid = 0;
     for (let r = 0; solid < clear;) {
       const inside = materialAt(c * r, s * r);

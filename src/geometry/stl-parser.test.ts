@@ -143,6 +143,7 @@ endsolid test`;
 
   it.each([
     'plate facet normal model', 'B facet normal 2024', 'B facet normal 0 0 1', 'facet facet normal 1 facet', 'outer facet normal loop',
+    'panel facet normal exterior outer loop', 'facet normal 0 0 1 outer loop', 'facet outer loop endfacet',
   ])('reads the name "%s" as a name', (name) => {
     const multiline = parseText(`solid ${name}\n${facetAt(0)}endsolid ${name}\nsolid ${name}\n${facetAt(2)}endsolid ${name}`);
     expect([0, 1].map((i) => multiline.positions[i * 9])).toEqual([0, 2]);
@@ -161,6 +162,28 @@ endsolid test`;
     expect(() => parseText(`${first} solid b ${broken} endsolid b`)).toThrow(message);
     expect(() => parseText(`${first} solid b ${oneLine(facetAt(2))}${broken} endsolid b`)).toThrow(message);
     expect(() => parseText(`${first}\nsolid b ${broken.replace(' outer', '\nouter')}\nendsolid b`)).toThrow(message);
+  });
+
+  it('reports a facet that breaks off before its vertices when nothing else is in its solid', () => {
+    const first = `solid a\n${facetAt(0)}endsolid a\n`;
+    for (const [broken, message] of [
+      ['facet normal 0 0 1 outer', /expected loop/],
+      ['facet normal 0 0 1 outer loop', /expected vertex/],
+      ['facet normal x 0 1 outer loop', /invalid normal x/],
+      ['facet normal 0 0 1', /expected outer/],
+    ] as const) {
+      expect(() => parseText(`${first}solid B ${broken} endsolid B`)).toThrow(message);
+      expect(() => parseText(`${first}solid B ${broken}\nendsolid B`)).toThrow(message);
+      expect(() => parseText(`${first}solid B ${broken}\nsolid C\n${facetAt(2)}endsolid C`)).toThrow(message);
+    }
+    expect(() => parseText(`solid B facet normal 0 0 1 outer ${facetAt(0)}endsolid B`)).toThrow(/expected loop/);
+  });
+
+  it('separates a name from the facets that follow it on the same line', () => {
+    const oneLine = (name: string) => `solid ${name} ${facetAt(0)}${facetAt(2)}endsolid ${name} solid b ${facetAt(4)}endsolid b`.replace(/\n/g, ' ');
+    for (const name of ['facet', 'facet normal', 'B facet normal 2024', 'B facet normal 0 0 1', 'panel facet normal exterior outer loop']) {
+      expect(parseText(oneLine(name)).triCount).toBe(3);
+    }
   });
 
   it('rejects a single-line solid that is cut off inside its first facet', () => {

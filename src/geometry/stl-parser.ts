@@ -88,6 +88,14 @@ function parseBinarySTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh
   return { positions, normals, triCount };
 }
 
+/** Keywords that only occur inside a facet. */
+const FACET_BODY_WORDS: ReadonlySet<string> = new Set(['outer', 'loop', 'vertex', 'endloop', 'endfacet']);
+
+/** Whether a word stands where a number is expected, including the ones that do not count as valid. */
+function isNumberLike(word: string | undefined): boolean {
+  return word !== undefined && /^[-+]?(?:\.?\d|nan|inf)/.test(word);
+}
+
 function parseASCIISTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh {
   const text = new TextDecoder().decode(buffer);
   let offset = 0;
@@ -128,33 +136,42 @@ function parseASCIISTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh 
 
   /**
    * Whether the `facet` just read on a name line starts geometry instead of
-   * being part of the name: `normal` comes next, and a loop follows before
-   * another facet or solid does. What the loop or the normal contain does not
-   * matter here, so a malformed facet is reported and never skipped as a name.
-   * Consumes nothing.
+   * being part of the name. Coordinates are never a name. Otherwise it depends
+   * on where the facets of the solid are: when they follow, the rest of the
+   * line is the name; when nothing else is in the solid, a facet that breaks
+   * off here has to be reported and not skipped. Consumes nothing.
    */
   const startsGeometry = (openSolid: boolean): boolean => {
     const savedOffset = offset;
     const savedLine = line;
-    let geometry = false;
-    let previous = '';
-    for (let first = true; ; first = false) {
-      const word = nextToken()?.value.toLowerCase();
-      if (word === undefined) {
-        // Cut off in the middle of a solid, but a complete name after `endsolid`.
-        geometry = openSolid && !first;
-        break;
-      }
-      if (first ? word !== 'normal' : word === 'facet' || word === 'solid' || word === 'endsolid') break;
-      if (word === 'endloop' || word === 'endfacet' || (word === 'loop' && previous === 'outer')) {
-        geometry = true;
-        break;
-      }
-      previous = word;
+    // The words after `facet`, up to the next facet, the end of the solid or the end of the line.
+    const words: string[] = [];
+    let next: string | undefined;
+    let sameLine = true;
+    while (sameLine) {
+      const token = nextToken();
+      next = token?.value.toLowerCase();
+      sameLine = token?.line === savedLine;
+      if (next === undefined || next === 'facet' || next === 'endsolid' || (next === 'solid' && !openSolid)) break;
+      if (sameLine) words.push(next);
     }
     offset = savedOffset;
     line = savedLine;
-    return geometry;
+
+    const coordinates = words.some((word, index) => word === 'vertex' && (
+      (words[index - 2] === 'outer' && words[index - 1] === 'loop')
+      || (isNumberLike(words[index + 1]) && isNumberLike(words[index + 2]))
+    ));
+    if (coordinates || !openSolid) return coordinates;
+    const normal = words[0] === 'normal';
+    const loop = words.some((word) => FACET_BODY_WORDS.has(word));
+    // Cut off in the middle of a facet.
+    if (next === undefined) return normal;
+    const normalWithNumbers = normal && words.slice(1, 4).some(isNumberLike);
+    if (next === 'facet') return sameLine && normalWithNumbers && loop;
+    if (next === 'endsolid' || next === 'solid') return normalWithNumbers && (loop || words.slice(1, 4).every(isNumberLike));
+    // The facet goes on in the next line.
+    return FACET_BODY_WORDS.has(next) || (normal && isNumberLike(next)) || (words.length === 0 && next === 'normal');
   };
 
   const positionValues: number[] = [];
