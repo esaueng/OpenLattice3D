@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
-/** Final Results verdict titles (src/components/steps/ResultsStep.tsx `resultVerdict`). */
+/** Final verdicts (`summarizeValidation` in src/utils/validation-summary.ts). */
 export const FINAL_VERDICT = /^(All checks passed|Passed with warnings|\d+ of \d+ checks failed)$/
 
 /** Open the app and wait for the workspace to finish restoring preferences. */
@@ -9,41 +9,43 @@ export async function openWorkspace(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: 'Fill a part with a printable lattice' })).toBeVisible()
 }
 
-export function workflowNav(page: Page): Locator {
-  // The step bar renders twice (top bar and the narrow-screen strip); use the visible one.
-  return page.getByRole('navigation', { name: 'Lattice workflow' }).locator('visible=true').first()
+/** Everything that shapes the lattice, over the next action. */
+export function panel(page: Page): Locator {
+  return page.getByRole('region', { name: 'Lattice settings' })
 }
 
-export async function goToStep(page: Page, label: string): Promise<void> {
-  await workflowNav(page).getByRole('button', { name: new RegExp(`^${label}\\b`) }).click()
-  await expect(stepEyebrow(page)).toContainText(label)
+export function partTitle(page: Page): Locator {
+  return page.getByRole('heading', { level: 1 })
 }
 
-export function stepEyebrow(page: Page): Locator {
-  return page.locator('.step-panel-eyebrow')
+export async function openMenu(page: Page): Promise<Locator> {
+  await page.getByRole('button', { name: 'OpenLattice3D menu' }).click()
+  const menu = page.getByRole('dialog', { name: 'Menu' })
+  await expect(menu).toBeVisible()
+  return menu
 }
 
-export function sidePanel(page: Page): Locator {
-  return page.getByRole('region', { name: 'Lattice workflow panel' })
-}
-
-/** "Try a sample" on the start card: the 50 mm sphere. */
+/** "Try a sample" on the start screen: the 50 mm sphere. */
 export async function loadSampleSphere(page: Page): Promise<void> {
-  await page.getByRole('button', { name: /Try a sample/ }).click()
-  await expect(page.getByLabel('Project status')).toContainText('Sphere R=25mm')
+  await page.getByRole('button', { name: 'Try a sample' }).click()
+  await expect(partTitle(page)).toHaveText('Sphere R=25mm')
 }
 
-/** Generate at the lowest resolution and wait for the Results verdict. */
-export async function generateLowResolution(page: Page): Promise<void> {
-  await goToStep(page, 'Generate')
-  await sidePanel(page).getByLabel('Resolution').selectOption('1')
-  await sidePanel(page).getByRole('button', { name: /^(Generate|Regenerate) lattice/ }).click()
-  await expect(stepEyebrow(page)).toContainText('Results', { timeout: 60_000 })
-  await expect(resultVerdict(page)).toHaveText(FINAL_VERDICT, { timeout: 60_000 })
+/** The live draft of the current settings is on the stage. */
+export async function expectDraft(page: Page): Promise<void> {
+  await expect(page.getByRole('group', { name: 'Lattice in numbers' })).toContainText('≈', { timeout: 30_000 })
 }
 
-export function resultVerdict(page: Page): Locator {
-  return sidePanel(page).locator('.result-verdict').getByRole('heading', { level: 2 })
+/** Generate at the coarsest detail and wait for the checks. */
+export async function generateCoarse(page: Page): Promise<void> {
+  await panel(page).getByRole('slider', { name: 'Detail' }).fill('0')
+  await panel(page).getByRole('button', { name: /^Generate (full detail|anyway)$/ }).click()
+  await expect(panel(page).getByRole('button', { name: /^Export 3MF/ })).toBeVisible({ timeout: 60_000 })
+  await expect(verdict(page)).toHaveText(FINAL_VERDICT, { timeout: 60_000 })
+}
+
+export function verdict(page: Page): Locator {
+  return panel(page).locator('#validation-panel').getByRole('heading', { level: 2 })
 }
 
 /**
@@ -82,33 +84,42 @@ export function binaryStlCube(size = 20): Buffer {
   return buffer
 }
 
-export const WORKFLOW_STEPS = ['Model', 'Regions', 'Lattice', 'Shell', 'Generate', 'Results'] as const
-export type WorkflowStage = 'Start' | (typeof WORKFLOW_STEPS)[number]
-
-/** Import the generated cube through the hidden model picker (enables the Regions step). */
+/** Import the generated cube through the hidden model picker. */
 export async function importCube(page: Page, name = 'e2e-cube.stl'): Promise<void> {
   await page.locator('input[type="file"][accept*=".stl"]').first().setInputFiles({
     name,
     mimeType: 'model/stl',
     buffer: binaryStlCube(),
   })
-  await expect(page.getByLabel('Project status')).toContainText(name)
+  await expect(partTitle(page)).toHaveText(name)
 }
 
-/**
- * Visit the empty start screen and every workflow step of an imported part,
- * generating at the lowest resolution before Results.
- */
-export async function forEachWorkflowStage(page: Page, visit: (stage: WorkflowStage) => Promise<void>): Promise<void> {
+/** Visit every state of the page: empty, a part with its settings open, marking, comparing, the menu, a result. */
+export async function forEachScreen(page: Page, visit: (screen: string) => Promise<void>): Promise<void> {
   await openWorkspace(page)
-  await visit('Start')
+  await visit('start')
   await importCube(page)
-  for (const step of WORKFLOW_STEPS) {
-    if (step === 'Results') {
-      await generateLowResolution(page)
-    } else {
-      await goToStep(page, step)
-    }
-    await visit(step)
+  await expectDraft(page)
+  await visit('part')
+
+  for (const fold of await panel(page).locator('details').all()) {
+    if (await fold.getAttribute('open') === null) await fold.locator('summary').click()
   }
+  await visit('all settings open')
+  await panel(page).getByRole('group', { name: 'Paint brush' }).getByRole('button', { name: 'Solid' }).click()
+  await visit('marking faces')
+  await page.getByRole('button', { name: 'Done' }).click()
+
+  await page.getByRole('button', { name: 'Compare lattices' }).click()
+  // All twelve are waited for in workflow.spec.ts.
+  await expect(page.getByText(/^[1-9]\d* of 12 previews ready$/)).toBeAttached({ timeout: 60_000 })
+  await visit('comparison')
+  await panel(page).getByRole('button', { name: /^Use / }).click()
+
+  await openMenu(page)
+  await visit('menu')
+  await page.keyboard.press('Escape')
+
+  await generateCoarse(page)
+  await visit('result')
 }

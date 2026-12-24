@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Times generation in a real browser, from the click on Generate to:
-//   results  the Results step opening
+// Times generation of the full lattice in a real browser, from pressing G to:
+//   results  the lattice arriving, ready to export
 //   frame    the lattice being drawn
 //   verdict  the validation verdict
 //
@@ -8,10 +8,11 @@
 //       [--pages 3] [--runs 3] [--gpu] [--stl part.stl]
 //
 // Serves an existing production build with the production headers. Each page
-// load gives one cold run and `--runs` warm ones; medians are printed. Run it on
-// an idle machine, and pass --gpu for real drawing times: the default software
-// renderer is slow and competes with generation for the processor.
-/* global document, MutationObserver, requestAnimationFrame */
+// load gives one cold run, the first after the live draft, and `--runs` warm
+// ones; medians are printed. Run it on an idle machine, and pass --gpu for real
+// drawing times: the default software renderer is slow and competes with
+// generation for the processor.
+/* global document, window, KeyboardEvent, MutationObserver, requestAnimationFrame */
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
@@ -75,12 +76,12 @@ const server = createServer((request, response) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const url = `http://127.0.0.1:${server.address().port}/`;
 
-/** Runs in the page: click Generate and time what follows. */
+/** Runs in the page: press G, the shortcut for Generate, and time what follows. */
 function measure() {
   return new Promise((resolve, reject) => {
-    const button = [...document.querySelectorAll('button.workflow-nav-next')].find((b) => /^(Generate|Regenerate)/.test(b.textContent));
-    if (!button) throw new Error('No Generate button');
+    const footer = document.querySelector('.panel-footer');
     const times = {};
+    let running = false;
     const start = performance.now();
     const elapsed = () => performance.now() - start;
     const finish = () => {
@@ -89,22 +90,36 @@ function measure() {
       resolve(times);
     };
     const observer = new MutationObserver(() => {
-      if (!times.results && /Results/.test(document.querySelector('.step-panel-eyebrow')?.textContent ?? '')) {
+      running ||= footer.querySelector('.progress') !== null;
+      if (running && !times.results && footer.querySelector('.export-buttons')) {
         times.results = elapsed();
         requestAnimationFrame(() => requestAnimationFrame(() => {
           times.frame = elapsed();
           finish();
         }));
       }
-      const verdict = document.querySelector('.result-verdict h2')?.textContent ?? '';
+      const verdict = document.querySelector('#validation-panel h2')?.textContent ?? '';
       if (times.results && !times.verdict && /^(All checks passed|Passed with warnings|\d+ of \d+ checks failed)$/.test(verdict)) {
         times.verdict = elapsed();
         finish();
       }
     });
     observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
-    button.click();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g' }));
     setTimeout(() => reject(new Error('Timed out')), 120_000);
+  });
+}
+
+/** Runs in the page: wait until no live draft has been in the making for a second. */
+function drafted() {
+  return new Promise((resolve) => {
+    let quietSince = performance.now();
+    const timer = setInterval(() => {
+      if (document.querySelector('.stage-drafting')) quietSince = performance.now();
+      if (performance.now() - quietSince < 1000) return;
+      clearInterval(timer);
+      resolve();
+    }, 50);
   });
 }
 
@@ -127,21 +142,19 @@ try {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const page = await context.newPage();
       await page.addInitScript((state) => localStorage.setItem('gen-lattice-1-state', JSON.stringify(state)), {
-        params, viewMode: 'xray', ...(stl ? {} : { sampleShape: 'sphere', sphereMode: true, sphereRadius: 25 }),
+        version: 4, params, viewMode: 'cross_section', ...(stl ? {} : { sampleShape: 'sphere', sphereMode: true, sphereRadius: 25 }),
       });
       await page.goto(url);
       if (stl) {
         await page.locator('input[type="file"][accept*=".stl"]').first().setInputFiles(stl);
-        await page.getByLabel('Project status').getByText(stl.name).first().waitFor();
+        await page.getByRole('heading', { level: 1, name: stl.name }).waitFor();
       }
       for (let run = 0; run <= Number(options.runs); run++) {
-        await page.getByRole('navigation', { name: 'Lattice workflow' }).locator('visible=true').first()
-          .getByRole('button', { name: /^Generate\b/ }).click();
-        await page.locator('button.workflow-nav-next').filter({ hasText: /enerate/ }).waitFor();
-        await page.waitForTimeout(250);
+        await page.locator('.panel-footer').waitFor();
+        await page.evaluate(drafted);
         (run === 0 ? cold : warm).push(await page.evaluate(measure));
       }
-      triangles = (await page.textContent('body')).match(/([\d,]+) tris/)?.[1] ?? '';
+      triangles = (await page.textContent('body')).match(/([\d,]+) in the exported file/)?.[1] ?? '';
       await context.close();
     }
     console.log(`| ${name} | ${triangles} | ${summary(cold)} | ${warm.length > 0 ? summary(warm) : ''} |`);
