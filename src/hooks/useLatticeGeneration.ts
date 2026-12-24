@@ -8,7 +8,7 @@ import {
   trackUsage,
 } from '../analytics';
 import { effectiveCellSizes, latticeCellCount, modelExtents } from '../utils/model-summary';
-import { workerFailure } from '../utils/failure-cause';
+import { failureCause, workerFailure } from '../utils/failure-cause';
 import { useStore } from '../store/useStore';
 import type { WorkerMessage } from '../workers/lattice-worker';
 import type { ValidationWorkerMessage } from '../workers/validation-worker';
@@ -194,12 +194,20 @@ export function useLatticeGeneration(): LatticeGenerationControls {
     const postRun = (typescriptOnly: boolean) => {
       const message: WorkerMessage = typescriptOnly ? { ...msg, typescriptOnly } : { ...msg };
       if (store.originalMesh) {
-        const geometryBuffers = createBackendGeometryBuffers(
-          store.originalMesh.positions,
-          store.originalMesh.normals,
-          store.originalMesh.triCount,
-          browserFeatures
-        );
+        let geometryBuffers: ReturnType<typeof createBackendGeometryBuffers>;
+        try {
+          geometryBuffers = createBackendGeometryBuffers(
+            store.originalMesh.positions,
+            store.originalMesh.normals,
+            store.originalMesh.triCount,
+            browserFeatures
+          );
+        } catch (error) {
+          // No memory for the copy. Nothing was sent, so nothing would answer.
+          const detail = error instanceof Error && error.message ? `: ${error.message}` : '';
+          workerController.abort(`Could not copy the model for generation${detail}`, failureCause(error));
+          return;
+        }
         message.meshPositions = geometryBuffers.positions;
         message.meshNormals = geometryBuffers.normals;
         message.meshTriCount = geometryBuffers.triCount;
@@ -443,9 +451,16 @@ export function useLatticeGeneration(): LatticeGenerationControls {
           engine.prepare({});
           return;
         }
-        const buffers = createBackendGeometryBuffers(
-          originalMesh.positions, originalMesh.normals, originalMesh.triCount, getBrowserFeatureFlags(),
-        );
+        let buffers: ReturnType<typeof createBackendGeometryBuffers>;
+        try {
+          buffers = createBackendGeometryBuffers(
+            originalMesh.positions, originalMesh.normals, originalMesh.triCount, getBrowserFeatureFlags(),
+          );
+        } catch {
+          // Only a head start: let go of the earlier model, and leave the report to the run.
+          engine.prepare({});
+          return;
+        }
         engine.prepare({
           meshPositions: buffers.positions,
           meshTriCount: buffers.triCount,

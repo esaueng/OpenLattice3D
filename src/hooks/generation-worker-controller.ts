@@ -173,6 +173,11 @@ export class GenerationWorkerController {
     }
   }
 
+  /** End the run as failed because its request could not be put together. */
+  abort(message: string, cause?: FailureCause): void {
+    if (this.active) this.fail(this.active, message, cause);
+  }
+
   cancel(cancelMessage: unknown, terminateDelayMs = 50): boolean {
     const session = this.active;
     if (!session) return false;

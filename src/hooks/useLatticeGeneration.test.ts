@@ -10,6 +10,7 @@ import type { ValidationWorkerMessage } from '../workers/validation-worker';
 import { CANCEL_GRACE_MS } from './generation-engine';
 import { useLatticeGeneration, type LatticeGenerationControls } from './useLatticeGeneration';
 import { computeStaleness, selectGenerationInputs } from '../store/useResultStaleness';
+import { createBackendGeometryBuffers } from '../utils/browser-features';
 
 vi.mock('../analytics', () => ({
   trackUsage: vi.fn(), trackDiagnostic: vi.fn(), trackFailure: vi.fn(), trackFailureCause: vi.fn(),
@@ -18,6 +19,11 @@ vi.mock('../analytics', () => ({
 }));
 
 type ViewMode = ReturnType<typeof useStore.getState>['viewMode'];
+
+vi.mock('../utils/browser-features', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../utils/browser-features')>();
+  return { ...actual, createBackendGeometryBuffers: vi.fn(actual.createBackendGeometryBuffers) };
+});
 
 vi.mock('../utils/notifications', () => ({
   requestNotificationPermission: vi.fn(),
@@ -338,6 +344,35 @@ describe('a generation worker that crashes', () => {
     FakeWorker.instances[1].emit({ type: 'result', ...mesh });
     expect(useStore.getState().resultMesh).toBeNull();
     expect(useStore.getState().generating).toBe(false);
+  });
+
+  it.each([['first attempt', false], ['retry', true]])('ends the run when there is no memory for the mesh copy of the %s', (_name, retry) => {
+    useStore.getState().setOriginalMesh(mesh, analyzeMesh(mesh), 'cube.stl');
+    const refuse = () => vi.mocked(createBackendGeometryBuffers).mockImplementationOnce(() => {
+      throw new RangeError('Array buffer allocation failed');
+    });
+    if (!retry) refuse();
+    expect(() => controls.startGeneration()).not.toThrow();
+    if (retry) {
+      refuse();
+      expect(() => FakeWorker.instances[0].onerror?.({ message: 'boom' })).not.toThrow();
+    }
+    const worker = FakeWorker.instances.at(-1)!;
+    expect(worker.message).toBeNull();
+    expect(useStore.getState()).toMatchObject({
+      generating: false,
+      progressMessage: 'Generation failed',
+      generationError: 'Could not copy the model for generation: Array buffer allocation failed',
+    });
+    expect(trackUsage).toHaveBeenCalledWith('generation_failed');
+    expect(trackFailureCause).toHaveBeenLastCalledWith('out_of_memory');
+
+    // The worker is free again: the next run goes to it at once.
+    controls.startGeneration();
+    expect(FakeWorker.instances.at(-1)).toBe(worker);
+    expect(worker.message).toMatchObject({ type: 'generate' });
+    finishGeneration(worker);
+    expect(useStore.getState().resultMesh?.triCount).toBe(mesh.triCount);
   });
 
   it('reports a run left without a worker when its replacement cannot start', () => {
