@@ -1,12 +1,12 @@
 // Validation: check deviation, thickness, manifoldness, disconnected pieces
 import type { Vec3 } from './vec3';
 import type { MeshBVH } from './bvh';
-import type { LatticeParams, ValidationResult, ValidationWarning, ValidationWarningCode } from '../types/project';
+import type { BoundingBox, LatticeParams, ValidationResult, ValidationWarning, ValidationWarningCode } from '../types/project';
 import type { MarchingCubesResult } from './marching-cubes';
 import { buildEdgeTopology, countEdgeDefects, findConnectedComponents } from './mesh-topology';
-import { shouldApplyEscapeHoles } from './escape-holes';
+import { escapeHolesSdf, resolveEscapeHoleCenters, shouldApplyEscapeHoles } from './escape-holes';
 import { effectiveVariant, isPerforatedBand } from './perforation';
-import { sphereSdf, type ObjectSdf } from './sample-shapes';
+import { sampleShapeBounds, sphereSdf, type ObjectSdf } from './sample-shapes';
 import {
   checkAnalyticOuterDeviation,
   OUTER_DEVIATION_SAMPLE_COUNT,
@@ -230,13 +230,36 @@ const MAX_THICKNESS_MARCH_STEPS = 4096;
 // wall thickness. Anything sharper, down to the tip of a wide cone, really is
 // thin and still counts.
 const MIN_EXIT_ALIGNMENT = 0.2;
-// The holes of a perforated band lean against a curved face, which sharpens one
-// side of every rim to as little as 60 degrees. Those rims belong to the
-// pattern, so a chord between a hole's wall and a band face gets more room.
+// A hole through a curved face sharpens one side of its rim to as little as 60
+// degrees. Those rims come with the hole, so a chord between the wall of a hole
+// and a face that follows the object gets more room.
 const MIN_RIM_EXIT_ALIGNMENT = 0.5;
 // Cosine between the normals of the field and of the object above which a
-// surface point lies on a band face rather than on the wall of a hole.
-const BAND_FACE_ALIGNMENT = 0.95;
+// surface point lies on a face that follows the object.
+const FOLLOWING_FACE_ALIGNMENT = 0.95;
+
+/** Holes a design cuts through the faces of its object on purpose. */
+export interface PerforatedFaces {
+  object: ObjectSdf;
+  /** Negative inside the holes; null in a perforated band, where every face that does not follow the object is a hole wall. */
+  holes: ObjectSdf | null;
+}
+
+/** The holes these parameters cut through the object's faces, or null when they cut none. */
+export function perforatedFaces(
+  object: ObjectSdf | null,
+  objectBounds: BoundingBox | null,
+  params: LatticeParams,
+): PerforatedFaces | null {
+  if (!object) return null;
+  if (isPerforatedBand(params)) return { object, holes: null };
+  if (!objectBounds || !shouldApplyEscapeHoles(params)) return null;
+  const centers = resolveEscapeHoleCenters(objectBounds, params);
+  return {
+    object,
+    holes: (x, y, z) => escapeHolesSdf(x, y, z, centers, params.escapeHoleAxis, params.escapeHoleDiameter),
+  };
+}
 
 export function checkMinThickness(
   sdf: (x: number, y: number, z: number) => number,
@@ -244,8 +267,8 @@ export function checkMinThickness(
   minRequired: number,
   sampleCount: number = 1500,
   onProgress?: (fraction: number) => void,
-  /** The object a perforated band was cut from; null for every other design. */
-  bandObject: ObjectSdf | null = null,
+  /** Holes cut through the object's faces; their rims are not thin walls. */
+  perforated: PerforatedFaces | null = null,
 ): { passed: boolean; minMeasured: number; absoluteMin: number; sampled: number; thinPoints: number[] } {
   const { positions, triCount } = result;
   const unavailable = { passed: false, minMeasured: 0, absoluteMin: 0, sampled: 0, thinPoints: [] };
@@ -268,10 +291,16 @@ export function checkMinThickness(
   const maxDepth = Math.max(minRequired * 4, diagonal + marchStep * 4);
   if (!Number.isFinite(maxDepth)) return unavailable;
   const gradientStep = Math.max(1e-4, minRequired * 0.01);
-  const onBandFace = (object: ObjectSdf, x: number, y: number, z: number, normal: Vec3): boolean => {
-    const face = sdfNormal(object, x, y, z, gradientStep);
-    return face !== null
-      && Math.abs(face[0] * normal[0] + face[1] * normal[1] + face[2] * normal[2]) > BAND_FACE_ALIGNMENT;
+  /** Whether a chord with these ends and surface normals runs between a hole's wall and a face that follows the object. */
+  const cutsRim = ({ object, holes }: PerforatedFaces, a: Vec3, normalA: Vec3, b: Vec3, normalB: Vec3): boolean => {
+    const follows = ([x, y, z]: Vec3, normal: Vec3): boolean => {
+      const face = sdfNormal(object, x, y, z, gradientStep);
+      return face !== null
+        && Math.abs(face[0] * normal[0] + face[1] * normal[1] + face[2] * normal[2]) > FOLLOWING_FACE_ALIGNMENT;
+    };
+    const faceA = follows(a, normalA), faceB = follows(b, normalB);
+    const wall = ([x, y, z]: Vec3, face: boolean) => (holes ? Math.abs(holes(x, y, z)) < gradientStep : !face);
+    return (faceA && wall(b, faceB)) || (faceB && wall(a, faceA));
   };
   const thicknesses: number[] = [];
   // Where the thin rays start, so the viewer can point at them.
@@ -330,13 +359,18 @@ export function checkMinThickness(
     if (thickness > 0) {
       // Only a chord that would fail needs the extra field samples.
       if (thickness < minRequired - 1e-3) {
-        const ex = origin[0] + inward[0] * far, ey = origin[1] + inward[1] * far, ez = origin[2] + inward[2] * far;
-        const exit = sdfNormal(sdf, ex, ey, ez, gradientStep);
+        const at = (distance: number): Vec3 => [
+          origin[0] + inward[0] * distance,
+          origin[1] + inward[1] * distance,
+          origin[2] + inward[2] * distance,
+        ];
+        const end = at(far);
+        const exit = sdfNormal(sdf, end[0], end[1], end[2], gradientStep);
         if (exit) {
           const alignment = exit[0] * inward[0] + exit[1] * inward[1] + exit[2] * inward[2];
           if (alignment < MIN_EXIT_ALIGNMENT) continue;
-          if (bandObject && alignment < MIN_RIM_EXIT_ALIGNMENT
-            && onBandFace(bandObject, px, py, pz, outward) !== onBandFace(bandObject, ex, ey, ez, exit)) continue;
+          if (perforated && alignment < MIN_RIM_EXIT_ALIGNMENT
+            && cutsRim(perforated, at(near), outward, end, exit)) continue;
         }
       }
       thicknesses.push(thickness);
@@ -410,6 +444,7 @@ export function runValidation(
   const objectSdf: ObjectSdf | null = sphereRadius !== null
     ? sphereSdf(sphereRadius)
     : originalBvh && ((x, y, z) => originalBvh.signedDistance([x, y, z]));
+  const objectBounds = sphereRadius !== null ? sampleShapeBounds('sphere', sphereRadius, 0) : originalBvh && originalBvh.getBounds();
   if (sphereRadius !== null) {
     outerDeviation = checkSphereDeviation(result, sphereRadius, params.toleranceMm);
   } else if (originalBvh) {
@@ -427,7 +462,7 @@ export function runValidation(
 
   // Min thickness
   const minThickness = checkMinThickness(
-    sdf, result, params.minFeatureSize, undefined, undefined, isPerforatedBand(params) ? objectSdf : null,
+    sdf, result, params.minFeatureSize, undefined, undefined, perforatedFaces(objectSdf, objectBounds, params),
   );
 
   const { manifold, disconnected } = checkTopology(result);

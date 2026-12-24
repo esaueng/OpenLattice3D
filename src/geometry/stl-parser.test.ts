@@ -141,6 +141,37 @@ endsolid test`;
     expect(mesh.triCount).toBe(2);
   });
 
+  it.each([
+    'plate facet normal model', 'B facet normal 2024', 'B facet normal 0 0 1', 'facet facet normal 1 facet', 'outer facet normal loop',
+  ])('reads the name "%s" as a name', (name) => {
+    const multiline = parseText(`solid ${name}\n${facetAt(0)}endsolid ${name}\nsolid ${name}\n${facetAt(2)}endsolid ${name}`);
+    expect([0, 1].map((i) => multiline.positions[i * 9])).toEqual([0, 2]);
+    expect(multiline.triCount).toBe(2);
+  });
+
+  it.each([
+    ['facet normal NaN 0 1 outer loop vertex 0 0 0 vertex 1 0 0 vertex 0 1 0 endloop endfacet', /invalid normal x/],
+    ['facet normal 0 0 outer loop vertex 0 0 0 vertex 1 0 0 vertex 0 1 0 endloop endfacet', /invalid normal z/],
+    ['facet normal 0 0 1 outer vertex 0 0 0 vertex 1 0 0 vertex 0 1 0 endloop endfacet', /expected loop/],
+    ['facet normal 0 0 1 outer loop vertex 0 0 0 vertex 1 0 0 endloop endfacet', /expected vertex/],
+  ])('reports a malformed facet on the line that names its solid: %s', (broken, message) => {
+    const oneLine = (text: string) => text.replace(/\n/g, ' ');
+    const first = oneLine(`solid a\n${facetAt(0)}endsolid a`);
+    // Alone in its solid, after a good facet, and split over lines after the name.
+    expect(() => parseText(`${first} solid b ${broken} endsolid b`)).toThrow(message);
+    expect(() => parseText(`${first} solid b ${oneLine(facetAt(2))}${broken} endsolid b`)).toThrow(message);
+    expect(() => parseText(`${first}\nsolid b ${broken.replace(' outer', '\nouter')}\nendsolid b`)).toThrow(message);
+  });
+
+  it('rejects a single-line solid that is cut off inside its first facet', () => {
+    const whole = `solid a ${facetAt(0)}endsolid a solid b ${facetAt(2)}endsolid b`.replace(/\n/g, ' ');
+    expect(parseText(whole).triCount).toBe(2);
+    const second = whole.lastIndexOf('facet normal');
+    for (const cut of ['facet normal', 'facet normal 0 0', 'facet normal 0 0 1 outer', 'facet normal 0 0 1 outer loop vertex 2']) {
+      expect(() => parseText(whole.slice(0, second + cut.length))).toThrow(/STL parse failed at line 1/);
+    }
+  });
+
   it('applies the triangle budget across solids and rejects a broken later solid', () => {
     const second = `solid a\n${facetAt(0)}${facetAt(1)}endsolid a\nsolid b\n${facetAt(2)}endsolid b`;
     expect(() => parseSTL(new TextEncoder().encode(second).buffer as ArrayBuffer, { ...DEFAULT_IMPORT_LIMITS, maxTriangles: 2 }))

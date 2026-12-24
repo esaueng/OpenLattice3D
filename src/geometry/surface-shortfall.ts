@@ -42,6 +42,22 @@ const EDGE = 2;
 /** On a face, but close enough to an edge for the edge's rounding to reach. */
 const FACE_BY_EDGE = 3;
 
+/**
+ * Edge rounding, in voxels: where a face is flat for half a voxel around, it
+ * takes off no more than `ROUNDING_PER_SIDEWAYS` times how far sideways the
+ * nearest material a full voxel deep lies, plus `ROUNDING_SLACK`. Material that
+ * deep is always kept, because a ball of that size holds a grid point. Fitted to
+ * plain and chamfered edges of 45 to 150 degrees and to corners at random
+ * angles and grid positions, which need a slack of 0.16 at most.
+ */
+const ROUNDING_PER_SIDEWAYS = 0.82;
+const ROUNDING_SLACK = 0.25;
+const FLAT_RADIUS = 0.5;
+/** Where rounding takes off no more than this (voxels), a point near an edge still belongs to its face. */
+const FACE_ROUNDING = 0.35;
+/** Steps taken to find that material. */
+const KEPT_SEARCH_STEPS = 12;
+
 interface TriangleSurface {
   positions: Float32Array;
   triCount: number;
@@ -264,7 +280,8 @@ function voxelSize({ positions: p, triCount }: MarchingCubesResult): number {
  * sharp edges are kept apart: a face that falls short is a wrong dimension,
  * while an edge is always rounded by a fraction of a voxel. That rounding
  * reaches about a voxel into the faces, so within two voxels of an edge a face
- * counts as part of it, unless more is missing there than rounding explains.
+ * counts as part of it. Where more is missing than rounding explains at that
+ * point, such as a whole rib, it is a wrong dimension again.
  *
  * Lattice openings, escape holes and hollow regions reach the object surface on
  * purpose, and the thin rims they leave there are rounded like any other edge.
@@ -299,25 +316,68 @@ export function measureSurfaceShortfall(
   const clearance = 2 * voxel;
   const normal: Vec3 = [0, 0, 0];
 
-  /** Whether an opening within a voxel, an edge within `clearance`, or neither lies along the surface. */
-  const surroundings = (x: number, y: number, z: number): number => {
+  /** Visits a ring of directions along the surface, square to `normal`, until `visit` returns true. */
+  const aroundRing = (visit: (tx: number, ty: number, tz: number) => boolean): boolean => {
     const tangent = normalize(cross(Math.abs(normal[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], normal));
     const bitangent = cross(normal, tangent);
-    let kind = FACE;
     for (let direction = 0; direction < RING_DIRECTIONS; direction++) {
       const angle = (2 * Math.PI * direction) / RING_DIRECTIONS;
       const c = Math.cos(angle), s = Math.sin(angle);
-      const tx = tangent[0] * c + bitangent[0] * s;
-      const ty = tangent[1] * c + bitangent[1] * s;
-      const tz = tangent[2] * c + bitangent[2] * s;
+      if (visit(
+        tangent[0] * c + bitangent[0] * s,
+        tangent[1] * c + bitangent[1] * s,
+        tangent[2] * c + bitangent[2] * s,
+      )) return true;
+    }
+    return false;
+  };
+
+  /** Whether the object falls away from the plane through a surface point by more than `drop` at `radius` from it. */
+  const fallsAway = (x: number, y: number, z: number, radius: number, drop: number): boolean => aroundRing(
+    (tx, ty, tz) => objectSdf(x + tx * radius, y + ty * radius, z + tz * radius) > drop,
+  );
+
+  /** Whether an opening within a voxel, an edge within `clearance`, or neither lies along the surface. */
+  const surroundings = (x: number, y: number, z: number): number => {
+    const opens = aroundRing((tx, ty, tz) => {
       const bx = x + tx * rim - normal[0] * depth;
       const by = y + ty * rim - normal[1] * depth;
       const bz = z + tz * rim - normal[2] * depth;
-      if (objectSdf(bx, by, bz) <= -0.25 * depth && designSdf(bx, by, bz) >= 0) return OPEN;
-      // The object falls away faster than its curvature explains: an edge.
-      if (objectSdf(x + tx * clearance, y + ty * clearance, z + tz * clearance) > 0.15 * clearance) kind = FACE_BY_EDGE;
+      return objectSdf(bx, by, bz) <= -0.25 * depth && designSdf(bx, by, bz) >= 0;
+    });
+    if (opens) return OPEN;
+    // Falling away faster than the object's curvature explains means an edge.
+    return fallsAway(x, y, z, clearance, 0.15 * clearance) ? FACE_BY_EDGE : FACE;
+  };
+
+  /**
+   * Whether `shortfall` at a surface point near an edge is missing material
+   * rather than the edge's rounding, judged by where the nearest material lies
+   * that rounding cannot remove. False wherever the face is too narrow to tell.
+   */
+  const isMissing = (x: number, y: number, z: number, shortfall: number): boolean => {
+    if (shortfall <= ROUNDING_SLACK * voxel || !gradientDirection(objectSdf, x, y, z, step, normal)) return false;
+    if (fallsAway(x, y, z, FLAT_RADIUS * voxel, 0.02 * voxel)) return false;
+    // Straight in: finds the body under a rib that is itself less than two
+    // voxels wide. Losing the rib leaves the surface at that body.
+    const furthest = shortfall + (1 - ROUNDING_SLACK) * voxel;
+    for (let t = voxel; t < furthest;) {
+      const missing = voxel + objectSdf(x - normal[0] * t, y - normal[1] * t, z - normal[2] * t);
+      if (missing <= voxel * 0.01) return true;
+      t += Math.max(missing, voxel * 0.01);
     }
-    return kind;
+    // Away from whichever face is nearest: finds the way in from beside an edge.
+    let cx = x - normal[0] * voxel, cy = y - normal[1] * voxel, cz = z - normal[2] * voxel;
+    for (let i = 0; i < KEPT_SEARCH_STEPS; i++) {
+      const sideways = Math.sqrt(Math.max(0, (cx - x) ** 2 + (cy - y) ** 2 + (cz - z) ** 2 - voxel * voxel));
+      const rounding = ROUNDING_PER_SIDEWAYS * sideways + ROUNDING_SLACK * voxel;
+      if (rounding > FACE_ROUNDING * voxel || rounding >= shortfall) return false;
+      const missing = voxel + objectSdf(cx, cy, cz);
+      if (missing <= voxel * 0.01) return true;
+      if (!gradientDirection(objectSdf, cx, cy, cz, step, normal)) return false;
+      cx -= normal[0] * missing; cy -= normal[1] * missing; cz -= normal[2] * missing;
+    }
+    return false;
   };
 
   const kinds = new Int8Array(count).fill(UNKNOWN);
@@ -363,8 +423,13 @@ export function measureSurfaceShortfall(
   const worst = (kind: typeof FACE | typeof EDGE): number | undefined => {
     let measured = false;
     for (const point of order) {
-      const own = kindOf(point);
-      if ((own === FACE_BY_EDGE ? (distances[point] > clearance ? FACE : EDGE) : own) !== kind) continue;
+      let own = kindOf(point);
+      if (own === EDGE || own === FACE_BY_EDGE) {
+        const missing = (own === FACE_BY_EDGE && distances[point] > clearance)
+          || isMissing(points[point * 3], points[point * 3 + 1], points[point * 3 + 2], distances[point]);
+        own = missing ? FACE : EDGE;
+      }
+      if (own !== kind) continue;
       measured = true;
       // Where the generated surface lies outside the object it is not short of it.
       if (objectSdf(closest[point * 3], closest[point * 3 + 1], closest[point * 3 + 2]) < 0) return distances[point];

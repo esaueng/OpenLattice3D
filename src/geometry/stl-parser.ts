@@ -126,15 +126,35 @@ function parseASCIISTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh 
     return value;
   };
 
-  /** Whether `normal` and a number come next, without consuming them. */
-  const startsFacetNormal = (): boolean => {
+  /**
+   * Whether the `facet` just read on a name line starts geometry instead of
+   * being part of the name: `normal` comes next, and a loop follows before
+   * another facet or solid does. What the loop or the normal contain does not
+   * matter here, so a malformed facet is reported and never skipped as a name.
+   * Consumes nothing.
+   */
+  const startsGeometry = (openSolid: boolean): boolean => {
     const savedOffset = offset;
     const savedLine = line;
-    const keyword = nextToken();
-    const x = nextToken();
+    let geometry = false;
+    let previous = '';
+    for (let first = true; ; first = false) {
+      const word = nextToken()?.value.toLowerCase();
+      if (word === undefined) {
+        // Cut off in the middle of a solid, but a complete name after `endsolid`.
+        geometry = openSolid && !first;
+        break;
+      }
+      if (first ? word !== 'normal' : word === 'facet' || word === 'solid' || word === 'endsolid') break;
+      if (word === 'endloop' || word === 'endfacet' || (word === 'loop' && previous === 'outer')) {
+        geometry = true;
+        break;
+      }
+      previous = word;
+    }
     offset = savedOffset;
     line = savedLine;
-    return keyword?.value.toLowerCase() === 'normal' && x !== null && Number.isFinite(Number(x.value));
+    return geometry;
   };
 
   const positionValues: number[] = [];
@@ -143,16 +163,20 @@ function parseASCIISTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh 
   // Line of the last `solid`/`endsolid`: the rest of it is a free-form name,
   // which may itself contain "facet" or "facet normal".
   let nameLine = 0;
+  let openSolid = false;
   let token: { value: string; line: number } | null;
   while ((token = nextToken()) !== null) {
     const keyword = token.value.toLowerCase();
     // A file may hold several solids, so `endsolid` does not end the scan.
     if (keyword === 'solid' || keyword === 'endsolid') {
       nameLine = token.line;
+      openSolid = keyword === 'solid';
       continue;
     }
     if (keyword !== 'facet') continue;
-    if (token.line === nameLine && !startsFacetNormal()) continue;
+    if (token.line === nameLine && !startsGeometry(openSolid)) continue;
+    // Geometry ends the name, so every later facet of this solid is parsed strictly.
+    nameLine = 0;
 
     // The position/normal arrays grow per facet, so enforce the triangle
     // budget during the scan instead of after unbounded growth.

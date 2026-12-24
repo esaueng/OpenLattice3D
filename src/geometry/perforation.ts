@@ -66,8 +66,8 @@ const MIN_HOLE_SCALE = 0.35;
 /** Sizes tried when a hole sits close to another face of the part. */
 const EDGE_FIT_STEPS = 6;
 const EDGE_PROBES = 8;
-/** Steps taken through a wall thinner than the probe depth; finds walls down to 1/64 of it. */
-const THIN_WALL_STEPS = 64;
+/** Shortest step along a probe, as a fraction of its length; slots narrower than this may be missed. */
+const PROBE_STEPS = 64;
 
 /** Smallest distance between two segments given as start, unit direction and shared length. */
 function segmentDistance(p: Vec3, u: Vec3, q: Vec3, v: Vec3, length: number): number {
@@ -113,31 +113,54 @@ function edgeLimitedScale(
     sample.pos[1] + inward[1] * d + tangent[1] * a + bitangent[1] * b,
     sample.pos[2] + inward[2] * d + tangent[2] * a + bitangent[2] * b,
   );
+  const fullReach = geometry.circumRadius + geometry.wall;
+  const shortestStep = fullReach / PROBE_STEPS;
   // Under a thin wall that depth lies near or beyond the far side, so there the
-  // probe accepts material anywhere on the way down to it.
+  // probe follows the wall: it accepts material anywhere on the way down.
   const thinWall = sdfBelow(0, 0, depth) > -0.5 * depth;
-  const meetsMaterial = (a: number, b: number): boolean => {
-    if (!thinWall) return sdfBelow(a, b, depth) < 0;
-    let d = 0;
-    for (let step = 0; step < THIN_WALL_STEPS && d < depth; step++) {
-      const value = sdfBelow(a, b, d);
-      if (value < 0) return true;
-      // The surface is at least `value` away, so nothing is stepped over.
-      d += Math.max(value, depth / THIN_WALL_STEPS);
+  let level = depth;
+  /** How deep inside material the probe is beside the hole axis; 0 where there is none. */
+  const materialAt = (a: number, b: number): number => {
+    const inside = level < 0 ? 0 : -sdfBelow(a, b, level);
+    if (!thinWall || inside > shortestStep) return Math.max(0, inside);
+    for (let d = 0; d <= depth;) {
+      const outside = sdfBelow(a, b, d);
+      if (outside < 0) {
+        // Settle near the middle of the wall, where the next steps are longest.
+        level = d;
+        let best = -outside;
+        for (let next = d + best; next <= depth; next += best) {
+          const deeper = -sdfBelow(a, b, next);
+          if (deeper <= best) break;
+          best = deeper;
+          level = next;
+        }
+        return best;
+      }
+      // The surface is at least this far away, so nothing is stepped over.
+      d += Math.max(outside, depth / PROBE_STEPS);
     }
-    return false;
+    return 0;
   };
+  // Material has to run without a break from the axis to the far side of the
+  // wall around the hole: what lies beyond a slot does not count.
+  let clear = fullReach;
+  for (let probe = 0; probe < EDGE_PROBES; probe++) {
+    const angle = (2 * Math.PI * probe) / EDGE_PROBES;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    if (thinWall) level = -1;
+    let solid = 0;
+    for (let r = 0; solid < clear;) {
+      const inside = materialAt(c * r, s * r);
+      if (inside === 0) break;
+      solid = r + inside;
+      r += Math.max(inside, shortestStep);
+    }
+    clear = Math.min(clear, solid);
+  }
   for (let step = 0; step < EDGE_FIT_STEPS; step++) {
     const scale = 1 - (1 - MIN_HOLE_SCALE) * (step / (EDGE_FIT_STEPS - 1));
-    const reach = geometry.circumRadius * scale + geometry.wall;
-    let fits = true;
-    for (let probe = 0; probe < EDGE_PROBES && fits; probe++) {
-      const angle = (2 * Math.PI * probe) / EDGE_PROBES;
-      const a = Math.cos(angle) * reach;
-      const b = Math.sin(angle) * reach;
-      fits = meetsMaterial(a, b);
-    }
-    if (fits) return scale;
+    if (geometry.circumRadius * scale + geometry.wall <= clear) return scale;
   }
   return 0;
 }

@@ -156,7 +156,7 @@ describe('perforation layout', () => {
     const holes = layoutPerforations(shapeSamples(shape, params, 320), object, perforationGeometry(params));
     const sdf = buildSurfaceHexLattice(object, params, holes);
     const mesh = marchingCubes(sdf, sampleShapeBounds(shape, 25, params.cellSize * 0.5), 96);
-    const thickness = checkMinThickness(sdf, mesh, params.minFeatureSize, 600, undefined, object);
+    const thickness = checkMinThickness(sdf, mesh, params.minFeatureSize, 600, undefined, { object, holes: null });
     expect(thickness.absoluteMin).toBeGreaterThanOrEqual(params.minFeatureSize - 1e-3);
     expect(thickness.passed).toBe(true);
     const { manifold, disconnected } = checkTopology(mesh);
@@ -184,6 +184,22 @@ describe('perforating thin parts', () => {
       expect(hole.holeScale).toBe(1);
       expect(Math.max(Math.abs(hole.pos[0]), Math.abs(hole.pos[1]))).toBeLessThan(8);
     }
+  });
+
+  it.each([0.5, 6])('leaves out holes that would break into a slot in a %s mm part', (thickness) => {
+    const geometry = perforationGeometry({ latticeType: 'hexagon', cellSize: 5, strutDiameter: 2, surfaceDepth: 2.5 });
+    const plate = box(15, 15, thickness / 2);
+    // A 1.1 mm slot at x = 0..1.1, bridged at the far end so the plate stays one piece.
+    const slotted = (x: number, y: number, z: number) => Math.max(plate(x, y, z), -box(0.55, 13, 20)(x - 0.55, y + 2, z));
+    const holes = (x: number) => layoutPerforations([{ pos: [x, 0, thickness / 2], normal: [0, 0, 1] }], slotted, geometry);
+    // The material beyond the slot is no wall for a hole 1.3 mm in front of it.
+    expect(holes(-1.3)).toEqual([]);
+    expect(holes(2.4)).toEqual([]);
+    // A hole that shrinks still keeps its wall, and one clear of the slot stays whole.
+    const [smaller] = holes(-3);
+    expect(smaller.holeScale).toBeLessThan(1);
+    expect(smaller.holeScale! * geometry.circumRadius + geometry.wall).toBeLessThanOrEqual(3 + 1e-6);
+    expect(holes(-4)[0].holeScale).toBe(1);
   });
 
   it.each([0.5, 1.5])('keeps the holes of a curved %s mm wall', (thickness) => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MeshBVH } from './bvh';
 import { buildCombinedSDF, buildSampleShapeLattice } from './lattice';
-import { marchingCubes } from './marching-cubes';
+import { marchingCubes, marchingCubesRectangular } from './marching-cubes';
 import { generateCubeMesh } from './mesh-analysis';
 import { sampleShapeBounds, sampleShapeObjectSdf } from './sample-shapes';
 import { withShortfall } from './shape-deviation';
@@ -139,6 +139,39 @@ describe('surface shortfall', () => {
     const measure = (field: typeof object) => measureSurfaceShortfall(marchingCubes(field, bounds, 48), top, object, object, DEFAULT_PARAMS);
     expect(measure(cube).maxShortfall).toBeGreaterThan(4.9);
     expect(measure(object).maxShortfall ?? 0).toBeLessThan(0.2);
+  });
+
+  /** Exact signed distance to a 30 mm long bar whose profile is a 30 mm square with a flat rib on top. */
+  function ribbedBar(width: number, height: number) {
+    const w = width / 2, top = 15 + height;
+    const profile = [[-15, -15], [15, -15], [15, 15], [w, 15], [w, top], [-w, top], [-w, 15], [-15, 15]];
+    return (x: number, y: number, z: number) => {
+      let squared = Infinity, inside = false;
+      for (let i = 0, j = profile.length - 1; i < profile.length; j = i++) {
+        const [ax, az] = profile[i], ex = profile[j][0] - ax, ez = profile[j][1] - az;
+        const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez)));
+        squared = Math.min(squared, (x - ax - ex * t) ** 2 + (z - az - ez * t) ** 2);
+        if ((az > z) !== (profile[j][1] > z) && x < (ex * (z - az)) / ez + ax) inside = !inside;
+      }
+      const section = inside ? -Math.sqrt(squared) : Math.sqrt(squared), end = Math.abs(y) - 15;
+      return Math.hypot(Math.max(section, 0), Math.max(end, 0)) + Math.min(Math.max(section, end), 0);
+    };
+  }
+
+  // 0.69 mm voxels: every rib here is wider than one, so losing it is never rounding.
+  it.each([[1.6, 0.8], [1.6, 0.3], [1, 0.8], [1, 0.4], [1, 6], [3, 0.3]])('fails for a missing flat rib %s mm wide and %s mm tall', (width, height) => {
+    const object = ribbedBar(width, height);
+    const cube = sampleShapeObjectSdf('cube', 25);
+    const bounds = { min: [-16.5, -16.5, -16.5] as Vec3, max: [16.5, 16.5, 24.75] as Vec3 };
+    const top: number[] = [];
+    for (let i = 0; i <= 4; i++) for (let j = 0; j <= 12; j++) top.push(((i - 2) / 4) * width, j - 6, 15 + height);
+    const measure = (field: typeof object) => measureSurfaceShortfall(
+      marchingCubesRectangular(field, bounds, [48, 48, 60]), new Float64Array(top), object, object, DEFAULT_PARAMS,
+    );
+    expect(measure(cube).maxShortfall).toBeCloseTo(height, 2);
+    // The rib itself is only rounded at its edges.
+    expect(measure(object).maxShortfall ?? 0).toBeLessThan(0.01);
+    expect(measure(object).maxEdgeShortfall).toBeGreaterThan(0.05);
   });
 
   it('does not count the rounded rim of an opening on a coarse grid', () => {

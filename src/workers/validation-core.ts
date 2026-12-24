@@ -8,7 +8,7 @@ import {
 } from '../geometry/lattice';
 import type { SurfaceHexSample } from '../geometry/lattice';
 import { isPerforatedBand } from '../geometry/perforation';
-import { sampleShapeObjectSdf, type ObjectSdf } from '../geometry/sample-shapes';
+import { sampleShapeBounds, sampleShapeObjectSdf, type ObjectSdf } from '../geometry/sample-shapes';
 import { checkAnalyticOuterDeviation, withShortfall } from '../geometry/shape-deviation';
 import {
   measureSurfaceShortfall,
@@ -20,6 +20,7 @@ import {
   checkMinThickness,
   checkTopology,
   deviationWarnings,
+  perforatedFaces,
   processWarnings,
   runValidation,
   topologyWarnings,
@@ -115,7 +116,8 @@ export function runProceduralValidation(
     )
     : outward;
   const minThickness = checkMinThickness(
-    sdf, result, msg.params.minFeatureSize, 200, onProgress, isPerforatedBand(msg.params) ? objectSdf : null,
+    sdf, result, msg.params.minFeatureSize, 200, onProgress,
+    perforatedFaces(objectSdf, shape && sampleShapeBounds(shape, msg.sphereRadius, 0), msg.params),
   );
   const { manifold, disconnected } = checkTopology(result);
   const warnings = [
