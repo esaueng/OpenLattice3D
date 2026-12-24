@@ -20,6 +20,8 @@ import {
   isSharedFloat32Array,
 } from '../utils/browser-features';
 import { isSheetType } from '../geometry/lattice';
+import { meshKeyFor } from '../utils/mesh-key';
+import { GenerationEngine } from './generation-engine';
 import {
   GenerationWorkerController,
   type GenerationResultResponse,
@@ -42,16 +44,26 @@ function buildGenerationTransferList(msg: WorkerMessage): Transferable[] {
 }
 
 function buildValidationTransferList(msg: ValidationWorkerMessage): Transferable[] {
-  const transfers: Transferable[] = [
-    msg.positions.buffer,
-    msg.normals.buffer,
-  ];
+  const transfers: Transferable[] = [];
+  if (msg.positions) transfers.push(msg.positions.buffer);
+  if (msg.normals) transfers.push(msg.normals.buffer);
+  for (const part of msg.parts ?? []) transfers.push(part.positions.buffer, part.normals.buffer);
   if (msg.meshPositions) transfers.push(msg.meshPositions.buffer);
   if (msg.meshNormals) transfers.push(msg.meshNormals.buffer);
   if (msg.surfaceSamplePositions) transfers.push(msg.surfaceSamplePositions.buffer);
   if (msg.surfaceSampleNormals) transfers.push(msg.surfaceSampleNormals.buffer);
   if (msg.surfaceSampleHoleScales) transfers.push(msg.surfaceSampleHoleScales.buffer);
   return transfers;
+}
+
+/** Lets the page draw a newly opened model before the workers start. */
+const WARM_UP_DELAY_MS = 50;
+
+function createGenerationWorker(): GenerationWorkerLike {
+  return new Worker(
+    new URL('../workers/lattice-worker.ts', import.meta.url),
+    { type: 'module' },
+  ) as unknown as GenerationWorkerLike;
 }
 
 export type LatticeGenerationControls = {
@@ -62,6 +74,7 @@ export type LatticeGenerationControls = {
 
 export function useLatticeGeneration(): LatticeGenerationControls {
   const [workerController] = useState(() => new GenerationWorkerController());
+  const [engine] = useState(() => new GenerationEngine(createGenerationWorker));
   const generationRunRef = useRef(0);
   const validationWorkerRef = useRef<Worker | null>(null);
   const modelSubscriptionRef = useRef<(() => void) | null>(null);
@@ -120,12 +133,9 @@ export function useLatticeGeneration(): LatticeGenerationControls {
 
     const runId = generationRunRef.current;
 
-    let worker: Worker;
+    let worker: GenerationWorkerLike;
     try {
-      worker = new Worker(
-        new URL('../workers/lattice-worker.ts', import.meta.url),
-        { type: 'module' }
-      );
+      worker = engine.lease();
     } catch (error) {
       const detail = error instanceof Error && error.message ? `: ${error.message}` : '';
       const message = `Could not create generation worker${detail}`;
@@ -163,6 +173,7 @@ export function useLatticeGeneration(): LatticeGenerationControls {
 
     const msg: WorkerMessage = {
       type: 'generate',
+      persistent: true,
       params: store.params,
       generationSeed,
       sphereMode: store.sphereMode,
@@ -183,6 +194,7 @@ export function useLatticeGeneration(): LatticeGenerationControls {
       msg.meshPositions = geometryBuffers.positions;
       msg.meshNormals = geometryBuffers.normals;
       msg.meshTriCount = geometryBuffers.triCount;
+      msg.meshKey = meshKeyFor(store.originalMesh);
       msg.meshBufferKind = geometryBuffers.kind;
       store.addLog(`Mesh buffers: ${geometryBuffers.kind === 'shared' ? 'SharedArrayBuffer' : 'ArrayBuffer transfer'} path active`);
     }
@@ -209,8 +221,10 @@ export function useLatticeGeneration(): LatticeGenerationControls {
       const validationMsg: ValidationWorkerMessage = {
         type: 'validate',
         // The worker ships an independent copy; copying 100 MB here stalled the UI.
-        positions: resp.validationPositions ?? new Float32Array(resp.positions),
-        normals: resp.validationNormals ?? new Float32Array(resp.normals),
+        ...(resp.validationParts ? { parts: resp.validationParts } : {
+          positions: resp.validationPositions ?? new Float32Array(resp.positions),
+          normals: resp.validationNormals ?? new Float32Array(resp.normals),
+        }),
         triCount: resp.triCount,
         params: store.params,
         generationSeed,
@@ -291,7 +305,7 @@ export function useLatticeGeneration(): LatticeGenerationControls {
       }
     };
 
-    workerController.start(worker as unknown as GenerationWorkerLike, {
+    workerController.start(worker, {
       onProgress: (resp) => {
         const current = useStore.getState();
         current.setProgress(resp.progress, resp.message);
@@ -371,7 +385,7 @@ export function useLatticeGeneration(): LatticeGenerationControls {
     });
 
     workerController.post(msg, transferList);
-  }, [canGenerate, notifyGenerationComplete, releaseModelSubscription, stopRun, workerController]);
+  }, [canGenerate, engine, notifyGenerationComplete, releaseModelSubscription, stopRun, workerController]);
 
   const cancelGeneration = useCallback(() => {
     stopRun();
@@ -383,7 +397,41 @@ export function useLatticeGeneration(): LatticeGenerationControls {
     store.addLog('Generation cancelled', 'warn');
   }, [stopRun]);
 
-  useEffect(() => stopRun, [stopRun]);
+  // Start the workers, and build an imported mesh's search tree, while the user
+  // is still choosing parameters: the first run is then as fast as the rest.
+  useEffect(() => {
+    let warmed: object | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const warmUp = () => {
+      const { originalMesh, sphereMode } = useStore.getState();
+      const model = originalMesh ?? (sphereMode ? engine : null);
+      if (!model || model === warmed) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        warmed = model;
+        if (!originalMesh) {
+          engine.prepare({});
+          return;
+        }
+        const buffers = createBackendGeometryBuffers(
+          originalMesh.positions, originalMesh.normals, originalMesh.triCount, getBrowserFeatureFlags(),
+        );
+        engine.prepare({
+          meshPositions: buffers.positions,
+          meshTriCount: buffers.triCount,
+          meshKey: meshKeyFor(originalMesh),
+        }, buffers.kind === 'shared' ? [] : [buffers.positions.buffer]);
+      }, WARM_UP_DELAY_MS);
+    };
+    warmUp();
+    const unsubscribe = useStore.subscribe(warmUp);
+    return () => {
+      unsubscribe();
+      clearTimeout(timer);
+      stopRun();
+      engine.dispose();
+    };
+  }, [engine, stopRun]);
 
   return { startGeneration, cancelGeneration, canGenerate };
 }

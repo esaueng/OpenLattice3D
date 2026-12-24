@@ -1,15 +1,18 @@
 # Generation backend decision
 
-OpenLattice3D ships the two production backends that are exercised by CI and
-the browser application:
+OpenLattice3D ships three production backends that are exercised by CI and the
+browser application:
 
-- `cpu-tiled` for procedural shapes, using bounded Web Worker fan-out and
+- `wasm-tiled`, the WebAssembly kernel, for sample shapes and imported meshes.
+  `wasm-kernel.md` records why it was chosen and what it measured.
+- `cpu-tiled`, its TypeScript fallback, using bounded Web Worker fan-out and
   sparse tile skipping.
-- `cpu-single` for imported meshes and as the universal fallback.
+- `cpu-single` for the comparison grid, perforated hexagon and triangle
+  bands, and as the universal fallback.
 
 The former WebGPU field sampler supported only Gyroid and Schwarz P, copied the
-entire scalar field back to the CPU, and was permanently disabled. The WASM
-loader exposed placeholder backend names without a compiled geometry core.
+entire scalar field back to the CPU, and was permanently disabled. An earlier
+WASM loader exposed placeholder backend names without a compiled geometry core.
 Both runtime scaffolds were removed because neither had a correctness and
 end-to-end performance result strong enough to ship.
 

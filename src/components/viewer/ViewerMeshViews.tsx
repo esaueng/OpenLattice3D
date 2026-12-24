@@ -38,11 +38,18 @@ const boundsCache = new WeakMap<MarchingCubesResult, THREE.Box3>();
 export function resultBounds(result: MarchingCubesResult): THREE.Box3 {
   const cached = boundsCache.get(result);
   if (cached) return cached.clone();
-  const box = new THREE.Box3();
-  const point = new THREE.Vector3();
-  for (let i = 0; i < result.positions.length; i += 3) {
-    box.expandByPoint(point.set(result.positions[i], result.positions[i + 1], result.positions[i + 2]));
+  const { positions } = result;
+  let [minX, minY, minZ, maxX, maxY, maxZ] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i], y = positions[i + 1], z = positions[i + 2];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
   }
+  const box = new THREE.Box3(new THREE.Vector3(minX, minY, minZ), new THREE.Vector3(maxX, maxY, maxZ));
   boundsCache.set(result, box);
   return box.clone();
 }
@@ -55,6 +62,11 @@ function buildResultGeometry(result: MarchingCubesResult): THREE.BufferGeometry 
   } else {
     geometry.computeVertexNormals();
   }
+  // Known already; three.js would scan every vertex twice more for them. The
+  // sphere round the box is a little larger than the tightest one, which only
+  // makes culling more cautious.
+  geometry.boundingBox = resultBounds(result);
+  geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
   return geometry;
 }
 

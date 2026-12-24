@@ -102,8 +102,8 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-These headers prepare the app for `SharedArrayBuffer` and threaded WebAssembly, but generation
-does not currently require either feature. When generation starts, the app logs runtime support
+Isolation lets workers share an imported mesh through `SharedArrayBuffer` instead of each
+copying it. Generation works without it. When generation starts, the app logs runtime support
 for `crossOriginIsolated`, `SharedArrayBuffer`, and threaded-WASM readiness.
 
 COEP can block third-party iframes, scripts, images, or worker resources unless those resources
@@ -276,8 +276,9 @@ src/
 ```
 
 See [docs/architecture.md](./docs/architecture.md) for the data flow, geometry
-contracts, and module boundaries. Production generation uses the tested CPU tiled and
-single-worker paths; see [the backend decision](./docs/performance/backend-decision.md).
+contracts, and module boundaries. Generation runs in a WebAssembly kernel written in Rust
+(`kernel/`), with TypeScript paths as its fallback; see [the kernel's decision
+record](./docs/performance/wasm-kernel.md) and [the backend decision](./docs/performance/backend-decision.md).
 
 ### SDF Pipeline (Shell + Core)
 1. Compute signed distance field from input mesh (BVH-accelerated) or analytic shape SDF

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   GenerationWorkerController,
+  parseGenerationResponse,
   type GenerationResultResponse,
   type GenerationWorkerCallbacks,
   type GenerationWorkerLike,
@@ -112,6 +113,16 @@ describe('main generation worker lifecycle', () => {
     expect(ui.generating).toBe(false);
     expect(ui.error).toMatch(/malformed/);
     expect(controller.isActive).toBe(false);
+  });
+
+  it('accepts the validation copy in pieces only when they add up to the mesh', () => {
+    const part = (triangles: number) => ({ positions: new Float32Array(triangles * 9), normals: new Float32Array(triangles * 3) });
+    const mesh = { type: 'result', ...part(3), triCount: 3, backend: 'wasm-tiled' };
+    expect(parseGenerationResponse({ ...mesh, validationParts: [part(1), part(2)] })).not.toBeNull();
+    for (const validationParts of [[part(1)], [part(3), null], 'parts', [{ ...part(3), positions: new Float32Array(9) }]]) {
+      expect(parseGenerationResponse({ ...mesh, validationParts })).toBeNull();
+    }
+    expect(parseGenerationResponse({ ...mesh, backend: 'other' })).toBeNull();
   });
 
   it('reports a generation request that cannot be posted', () => {
