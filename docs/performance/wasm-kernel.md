@@ -98,6 +98,26 @@ Firefox (Playwright build, same machine), bracket gyroid level 4, warm: about
 measured: Safari or WebKit (its libraries are missing on this machine), Windows,
 macOS, phones, and processors with few cores.
 
+## Cut plane
+
+`CutPlaneSampler` (`src/workers/kernel/cut-plane.ts`) evaluates the field on one
+plane, without a mesh, for a cut view that follows a slider. It takes the
+parameters, the object and a plane, and an `AbortSignal` cancels it. While one
+cut is being computed only the newest request waits, so a drag keeps drawing.
+
+Median ms per 900 × 720 cut, same machine, one worker:
+
+| Lattice | Bracket | Sphere |
+| --- | ---: | ---: |
+| Gyroid | 17 | 7 |
+| Octet | 15 | not measured |
+| Voronoi | 21 | not measured |
+| Spinodal | 38 | 56 |
+
+The first cut of a session took 43 to 72 ms on the bracket. The TypeScript
+fallback is about a hundred times slower per sample, so callers should ask it
+for fewer: 90 × 72 took 26 to 43 ms on the bracket.
+
 ## Fallback
 
 The kernel needs WebAssembly SIMD (Chrome 91, Firefox 89, Safari 16.4) and a
