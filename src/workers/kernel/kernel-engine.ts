@@ -41,6 +41,9 @@ export class KernelEngine {
   private packer: LatticeKernel | null = null;
   private pool: KernelPool | null = null;
   private mesh: PackedMesh | null = null;
+  /** Counts runs and cancels, so a run that waited for the compiler knows whether it is still wanted. */
+  private latest = 0;
+  private disposed = false;
   private readonly workerCount: () => number;
   private readonly createWorker: () => KernelWorkerLike;
   private readonly compile: () => Promise<WebAssembly.Module | null>;
@@ -55,16 +58,40 @@ export class KernelEngine {
     this.compile = compile;
   }
 
-  /** Start everything a run needs, so the next one only has to send tiles. Null where the kernel cannot run. */
-  async prepare(mesh: KernelMeshSource | null): Promise<KernelPool | null> {
+  /**
+   * Start everything a run needs, so the next one only has to send tiles, and
+   * let go of any other mesh. False where the kernel cannot run.
+   */
+  async prepare(mesh: KernelMeshSource | null): Promise<boolean> {
+    const latest = this.latest;
     const module = await (this.module ??= this.compile());
-    if (!module) return null;
+    if (!module || this.disposed) return false;
+    const pool = this.startPool(module);
+    // A run that started meanwhile brings its own mesh.
+    if (latest === this.latest) this.holdMesh(module, pool, mesh);
+    return true;
+  }
+
+  private startPool(module: WebAssembly.Module): KernelPool {
     if (!this.pool?.usable) this.pool = new KernelPool(module, this.workerCount(), this.createWorker);
-    if (mesh && this.mesh?.key !== mesh.key) {
-      this.packer ??= new LatticeKernel(module);
-      this.mesh = { key: mesh.key, bytes: this.packer.packMesh(mesh.positions, mesh.triCount, canShareMemory()) };
-    }
     return this.pool;
+  }
+
+  private pack(module: WebAssembly.Module, positions: Float32Array, triCount: number): Uint8Array {
+    this.packer ??= new LatticeKernel(module);
+    return this.packer.packMesh(positions, triCount, canShareMemory());
+  }
+
+  /** Keep this mesh, packed, and no other, here and in the tile workers. */
+  private holdMesh(module: WebAssembly.Module, pool: KernelPool, mesh: KernelMeshSource | null): PackedMesh | null {
+    if (this.mesh && this.mesh.key !== mesh?.key) {
+      this.mesh = null;
+      // An instance's memory never shrinks, so let go of the instance.
+      this.packer = null;
+    }
+    pool.releaseMeshesExcept(mesh?.key ?? null);
+    if (mesh) this.mesh ??= { key: mesh.key, bytes: this.pack(module, mesh.positions, mesh.triCount) };
+    return this.mesh;
   }
 
   private async start(
@@ -72,20 +99,26 @@ export class KernelEngine {
     output: KernelRun['output'],
     onProgress: (completed: number, total: number) => void,
   ) {
+    const latest = ++this.latest;
     if (!kernelSupports(request.params)) return null;
-    const pool = await this.prepare(request.mesh);
-    if (!pool) return null;
+    const module = await (this.module ??= this.compile());
+    if (latest !== this.latest || this.disposed) throw new Error('Cancelled');
+    if (!module) return null;
+    // Nothing below waits, so no other call can change the mesh under this run.
+    const pool = this.startPool(module);
+    pool.cancel();
+    const mesh = this.holdMesh(module, pool, request.mesh);
     const painted = (triangles: readonly number[]) => {
       if (!request.mesh) return null;
       const soup = subsetSoup(request.mesh.positions, request.mesh.triCount, triangles);
       if (soup.length === 0) return null;
-      return this.packer!.packMesh(soup, soup.length / 9, canShareMemory());
+      return this.pack(module, soup, soup.length / 9);
     };
     return pool.run({
       config: encodeScene(request.params, request.generationSeed, request.object, request.holeCenters),
       frame: gridFrame(request.bounds, request.gridCells),
       gridCells: request.gridCells,
-      mesh: request.mesh ? this.mesh : null,
+      mesh,
       keepIn: painted(request.keepInTris),
       keepOut: painted(request.keepOutTris),
       output,
@@ -114,10 +147,12 @@ export class KernelEngine {
   }
 
   cancel(): void {
+    this.latest++;
     this.pool?.cancel();
   }
 
   dispose(): void {
+    this.disposed = true;
     this.pool?.dispose();
     this.pool = null;
   }

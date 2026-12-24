@@ -8,6 +8,7 @@ import type { KernelTileOutput, KernelTileRequest, KernelTileResponse } from './
 type Post = (message: KernelTileResponse, transfer: Transferable[]) => void;
 
 export class KernelTileRunner {
+  private module: WebAssembly.Module | null = null;
   private kernel: LatticeKernel | null = null;
   private mesh = { key: -1, pointer: 0 };
   private keeps: number[] = [];
@@ -21,13 +22,25 @@ export class KernelTileRunner {
 
   handle(message: KernelTileRequest): void {
     try {
-      if (message.type === 'module') this.kernel = new LatticeKernel(message.module);
+      if (message.type === 'module') {
+        this.module = message.module;
+        this.reset();
+      } else if (message.type === 'release') this.reset();
       else if (message.type === 'run') this.startRun(message);
       else this.runTile(message);
     } catch (error: unknown) {
       const text = error instanceof Error ? error.message : 'Unknown kernel tile error';
-      this.post({ type: 'error', runId: message.type === 'module' ? -1 : message.runId, message: text, diagnostic: failureCause(error) }, []);
+      this.post({ type: 'error', runId: 'runId' in message ? message.runId : -1, message: text, diagnostic: failureCause(error) }, []);
     }
+  }
+
+  /** A new instance: the memory of one that held a large mesh never shrinks. */
+  private reset(): void {
+    this.kernel = this.module && new LatticeKernel(this.module);
+    this.mesh = { key: -1, pointer: 0 };
+    this.keeps = [];
+    this.scene = 0;
+    this.run = null;
   }
 
   private startRun({ runId, run: next }: Extract<KernelTileRequest, { type: 'run' }>): void {

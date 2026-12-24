@@ -22,6 +22,8 @@ export interface KernelRun {
 
 export type KernelTileRequest =
   | { type: 'module'; module: WebAssembly.Module }
+  /** Free the imported mesh and everything else held for earlier runs. */
+  | { type: 'release' }
   /** `mesh.bytes` is absent when this worker already holds the mesh with that key. */
   | { type: 'run'; runId: number; run: Omit<KernelRun, 'mesh'> & { mesh: { key: number; bytes?: Uint8Array } | null } }
   | { type: 'tile'; runId: number; tileId: number; origin: Vec3; cells: Vec3 };

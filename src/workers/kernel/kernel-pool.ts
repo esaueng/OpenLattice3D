@@ -6,8 +6,8 @@ import { assertGenerationOutputBudget } from '../../geometry/generation-limits';
 import type { Vec3 } from '../../geometry/vec3';
 import type { MeshPart } from '../tile-types';
 import { DiagnosedError, parseFailureCause, workerFailure } from '../../utils/failure-cause';
-import { KERNEL_TILE_CELLS } from './kernel';
-import type { KernelRun, KernelTileRequest, KernelTileResponse, KernelTileResult } from './tile-messages';
+import { KERNEL_TILE_CELLS, KERNEL_TILE_SAMPLES } from './kernel';
+import type { KernelRun, KernelTileOutput, KernelTileRequest, KernelTileResponse, KernelTileResult } from './tile-messages';
 
 export interface KernelWorkerLike {
   onmessage: ((event: { data: unknown }) => void) | null;
@@ -45,6 +45,7 @@ interface Slot {
 
 interface ActiveRun {
   id: number;
+  output: KernelTileOutput;
   tiles: KernelTile[];
   results: KernelTileResult[];
   next: number;
@@ -55,8 +56,9 @@ interface ActiveRun {
   reject: (error: Error) => void;
 }
 
-function isTileResult(value: unknown): value is KernelTileResult {
+function isTileResult(value: unknown, output: KernelTileOutput): value is KernelTileResult {
   const result = value as KernelTileResult;
+  if (output === 'signs' && !(result.signs instanceof Uint32Array && result.signs.length === KERNEL_TILE_SAMPLES ** 2)) return false;
   return Number.isInteger(result.tileId)
     && Number.isInteger(result.triCount)
     && result.triCount >= 0
@@ -107,7 +109,7 @@ export class KernelPool {
     return new Promise((resolve, reject) => {
       const id = ++this.lastRunId;
       this.active = {
-        id, tiles, results: new Array(tiles.length), next: 0, completed: 0, triangles: 0, onProgress, resolve, reject,
+        id, output: run.output, tiles, results: new Array(tiles.length), next: 0, completed: 0, triangles: 0, onProgress, resolve, reject,
       };
       try {
         for (const slot of this.slots) {
@@ -121,6 +123,20 @@ export class KernelPool {
         this.fail(workerFailure(error instanceof Error ? error.message : 'Could not start a kernel run'));
       }
     });
+  }
+
+  /** Have idle workers free any imported mesh but this one. A run in progress keeps its own. */
+  releaseMeshesExcept(key: number | null): void {
+    if (this.active || this.broken) return;
+    try {
+      for (const slot of this.slots) {
+        if (slot.meshKey === null || slot.meshKey === key) continue;
+        slot.meshKey = null;
+        slot.worker.postMessage({ type: 'release' });
+      }
+    } catch (error) {
+      this.fail(workerFailure(error instanceof Error ? error.message : 'Could not reach a kernel tile worker'));
+    }
   }
 
   /**
@@ -168,7 +184,7 @@ export class KernelPool {
     }
     const run = this.active;
     if (!run || response.runId !== run.id) return;
-    if (!isTileResult(response) || !(response.tileId in run.tiles) || run.results[response.tileId]) {
+    if (!isTileResult(response, run.output) || !(response.tileId in run.tiles) || run.results[response.tileId]) {
       this.fail(workerFailure('Kernel tile worker returned a malformed response'));
       return;
     }

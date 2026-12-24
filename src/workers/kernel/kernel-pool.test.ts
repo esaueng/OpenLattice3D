@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Vec3 } from '../../geometry/vec3';
 import { KernelPool, planKernelTiles, type KernelWorkerLike } from './kernel-pool';
+import { KERNEL_TILE_SAMPLES } from './kernel';
 import type { KernelRun, KernelTileRequest } from './tile-messages';
 import { kernelModule } from './__tests__/kernel-module';
 
@@ -108,6 +109,22 @@ describe('KernelPool', () => {
     expect(pool.usable).toBe(false);
     expect(workers.every((worker) => worker.terminated)).toBe(true);
     await expect(pool.run(run([10, 10, 10]), ignore)).rejects.toThrow('not available');
+  });
+
+  it.each([
+    ['no samples', undefined],
+    ['too few words', new Uint32Array([7])],
+    ['too many words', new Uint32Array(KERNEL_TILE_SAMPLES ** 2 + 1)],
+    ['another array type', new Float32Array(KERNEL_TILE_SAMPLES ** 2)],
+  ])('fails a signs run on %s', async (_name, signs) => {
+    const { pool, workers } = setup(1);
+    const done = pool.run({ ...run([2, 2, 2]), output: 'signs' }, ignore);
+    const empty = new Float32Array(0);
+    workers[0].onmessage?.({
+      data: { type: 'tile', runId: 1, tileId: 0, triCount: 0, positions: empty, normals: empty, vertexNormals: empty, signs },
+    });
+    await expect(done).rejects.toThrow('malformed response');
+    expect(pool.usable).toBe(false);
   });
 
   it('is broken by a trapped or crashed worker', async () => {
