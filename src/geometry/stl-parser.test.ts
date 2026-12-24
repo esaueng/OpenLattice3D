@@ -145,6 +145,7 @@ endsolid test`;
     'plate facet normal model', 'B facet normal 2024', 'B facet normal 0 0 1', 'facet facet normal 1 facet', 'outer facet normal loop',
     'panel facet normal exterior outer loop', 'facet normal 0 0 1 outer loop', 'facet outer loop endfacet',
     'mesh facet vertex 12 34', 'facet normal 0 0 1 outer loop vertex 1 2 3', 'solid facet normal 0 0 solid',
+    'mesh endsolid facet normal 2 3', 'facet normal infill',
   ])('reads the name "%s" as a name', (name) => {
     const multiline = parseText(`solid ${name}\n${facetAt(0)}endsolid ${name}\nsolid ${name}\n${facetAt(2)}endsolid ${name}`);
     expect([0, 1].map((i) => multiline.positions[i * 9])).toEqual([0, 2]);
@@ -171,6 +172,7 @@ endsolid test`;
       ['facet normal 0 0 1 outer', /expected loop/],
       ['facet normal 0 0 1 outer loop', /expected vertex/],
       ['facet normal x 0 1 outer loop', /invalid normal x/],
+      ['facet normal outer loop vertex', /invalid normal x/],
       ['facet normal 0 0 1', /expected outer/],
     ] as const) {
       expect(() => parseText(`${first}solid B ${broken} endsolid B`)).toThrow(message);
@@ -186,6 +188,18 @@ endsolid test`;
     expect(() => parseText(`${first}solid B facet normal\n${body}endsolid B`)).toThrow(/line 11: invalid normal x/);
     // Repeating the words as the name does not make up for a facet without a start.
     expect(() => parseText(`${first}solid B facet normal\n${body}endsolid B facet normal`)).toThrow(/invalid normal x/);
+  });
+
+  it('reports a facet that lost its normal and its loop', () => {
+    const broken = 'facet vertex 0 0 0 vertex 1 0 0 vertex 0 1 0';
+    for (const more of ['', facetAt(4)]) {
+      expect(() => parseText(`solid A\n${facetAt(0)}endsolid A\nsolid B ${broken}\n${more}endsolid B`)).toThrow(/line 10: expected normal after facet/);
+    }
+  });
+
+  it('reports a broken facet that is followed by millions of words', () => {
+    const text = `solid A\n${facetAt(0)}endsolid A\nsolid B facet normal 0 0 1 outer loop vertex 0 0 0\n${'x '.repeat(4_000_000)}\nendsolid B`;
+    expect(() => parseText(text)).toThrow(/line 11: expected vertex for vertex 2, found x/);
   });
 
   it('reports a facet broken at any token, wherever the line of the name ends', () => {
@@ -212,8 +226,8 @@ endsolid test`;
       }
     }
     expect(checked).toBeGreaterThan(4000);
-    // With so little left of the facet, the words read as well as a name.
-    expect([...accepted].sort()).toEqual(['facet', 'facet normal', 'facet normal 0']);
+    // Without a number nothing tells these from a name.
+    expect([...accepted].sort()).toEqual(['facet', 'facet normal']);
   });
 
   it('separates a name from the facets that follow it on the same line', () => {

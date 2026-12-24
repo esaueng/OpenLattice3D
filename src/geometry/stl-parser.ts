@@ -88,36 +88,12 @@ function parseBinarySTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh
   return { positions, normals, triCount };
 }
 
-/** Keywords that only occur inside a facet, apart from `vertex`. */
-const FACET_WORDS: ReadonlySet<string> = new Set(['outer', 'loop', 'endloop', 'endfacet']);
+/** Keywords that only occur inside a facet. */
+const FACET_KEYWORDS: ReadonlySet<string> = new Set(['normal', 'outer', 'loop', 'vertex', 'endloop', 'endfacet']);
 
 /** Whether a word stands where a number is expected, including the ones that do not count as valid. */
-function isNumberLike(word: string | undefined): boolean {
-  return word !== undefined && /^[-+]?(?:\.?\d|nan|inf)/.test(word);
-}
-
-/**
- * How much the words after an unreadable `facet` on a name line look like a
- * broken facet: 3 is a facet, 2 is one unless `endsolid` repeats the words as
- * the name, 1 is one only if the solid also has no other facets, 0 is a name.
- * `below` holds the words on later lines, up to the next facet or the end of
- * the solid.
- */
-function facetLikeness(words: string[], below: string[], cutOff: boolean): number {
-  const all = [...words, ...below];
-  const normal = all[0] === 'normal';
-  const hasCoordinates = (list: string[]) => list.some((word, index) => word === 'vertex' && isNumberLike(list[index + 1]));
-  // Between a name line and the first facet there is nothing in a sound file.
-  const goesOnBelow = below.length > 0 && (
-    FACET_WORDS.has(below[0]) || below[0] === 'vertex' || hasCoordinates(below)
-    || (normal && words.length < 4 && (words.length === 0 || all.slice(1, 4).some(isNumberLike)))
-  );
-  if (goesOnBelow || (cutOff && normal)) return 3;
-  const facetWord = words.some((word) => FACET_WORDS.has(word));
-  if (hasCoordinates(words) && (normal || facetWord)) return 2;
-  const numbers = normal ? words.slice(1, 4).filter(isNumberLike).length : 0;
-  if (numbers > 1 || (numbers === 1 && facetWord)) return 2;
-  return numbers;
+function isNumberLike(word: string): boolean {
+  return /^[-+]?(?:\.?\d|(?:nan|inf|infinity)$)/.test(word);
 }
 
 function parseASCIISTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh {
@@ -192,70 +168,108 @@ function parseASCIISTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh 
   // The rest of a `solid` or `endsolid` line is a free-form name that may
   // contain any word, "facet" included, while a file without line breaks has
   // its facets there. A facet that can be read is geometry. One that cannot is
-  // either broken or part of the name, which `endsolid` settles by repeating it.
-  let solid: { name: string[]; firstFacet: number; suspect: { error: Error; likeness: number } | null } | null = null;
+  // broken if a facet keyword and a number follow it, or "outer loop vertex",
+  // unless `endsolid` shows that it is a name by repeating it.
+  let solid: { name: { offset: number; end: number }; doubt: unknown } | null = null;
 
-  /** Reads a name up to the end of its line, the next solid or the first facet that can be read. */
-  const readName = (nameLine: number, opensSolid: boolean) => {
-    const name: string[] = [];
-    let suspect: { error: Error; likeness: number } | null = null;
-    // Reads on to the next word that can end a name or a facet.
-    const isBoundary = (token: { value: string; line: number }) => {
+  const at = (position: { offset: number; line: number }) => ({ offset, line } = position);
+
+  /**
+   * Looks at the words after a `facet` that cannot be read, up to the next
+   * facet or the end of the solid. 'broken' is a facet for certain, 'doubtful'
+   * may still be a name. Consumes nothing, and keeps no words: a malformed file
+   * can hold millions of them.
+   */
+  const judgeFacet = (nameLine: number, opensSolid: boolean): 'broken' | 'doubtful' | 'name' => {
+    const start = { offset, line };
+    let keyword = false;
+    let number = false;
+    let coordinate = false;
+    let loopStart = false;
+    // Whether the lines below the name add to it. In a sound file they start with `facet`.
+    let goesOnBelow = false;
+    let previous = '';
+    let beforePrevious = '';
+    let token = nextToken();
+    for (; token; token = nextToken()) {
       const word = token.value.toLowerCase();
-      // "solid" may be a word of the name of a solid.
-      return word === 'endsolid' || (word === 'solid' && !(opensSolid && token.line === nameLine));
-    };
+      if (word === 'facet' || word === 'endsolid' || word === 'solid') break;
+      const below = token.line !== nameLine;
+      if (FACET_KEYWORDS.has(word)) {
+        keyword = true;
+        loopStart ||= beforePrevious === 'outer' && previous === 'loop' && word === 'vertex';
+        goesOnBelow ||= below;
+      } else if (isNumberLike(word)) {
+        number = true;
+        coordinate ||= previous === 'vertex';
+        goesOnBelow ||= below && keyword;
+      }
+      beforePrevious = previous;
+      previous = word;
+    }
+    at(start);
+    if (goesOnBelow || (opensSolid && keyword && token === null)) return 'broken';
+    // Nothing is expected after `endsolid`, so only coordinates speak against a name there.
+    if (!opensSolid) return coordinate || loopStart ? 'doubtful' : 'name';
+    return loopStart || (keyword && number) ? 'doubtful' : 'name';
+  };
+
+  /**
+   * Reads a name up to the end of its line or the first facet that can be read,
+   * after `endsolid` also up to the next solid. `doubt` is the error of a facet
+   * in it that may be broken.
+   */
+  const readName = (nameLine: number, opensSolid: boolean) => {
+    const name = { offset, end: offset };
+    let doubt: unknown = null;
     for (;;) {
       const start = { offset, line };
       const token = nextToken();
-      if (!token || token.line !== nameLine || isBoundary(token)) {
-        ({ offset, line } = start);
-        return { name, suspect };
+      const word = token?.value.toLowerCase();
+      if (!token || token.line !== nameLine || (word === 'solid' && !opensSolid)) {
+        at(start);
+        return { name, doubt };
       }
-      name.push(token.value);
-      if (token.value.toLowerCase() !== 'facet') continue;
-
-      const afterFacet = { offset, line };
-      let facet: ReturnType<typeof readFacet>;
-      try {
-        facet = readFacet();
-      } catch (error) {
-        ({ offset, line } = afterFacet);
-        const words: string[] = [];
-        const below: string[] = [];
-        let next = nextToken();
-        while (next && !isBoundary(next) && next.value.toLowerCase() !== 'facet') {
-          (next.line === nameLine ? words : below).push(next.value.toLowerCase());
-          next = nextToken();
+      if (word === 'facet') {
+        const afterFacet = { offset, line };
+        let facet: ReturnType<typeof readFacet> | null = null;
+        try {
+          facet = readFacet();
+        } catch (error) {
+          at(afterFacet);
+          const verdict = judgeFacet(nameLine, opensSolid);
+          if (verdict === 'broken') throw doubt ?? error;
+          if (verdict === 'doubtful') doubt ??= error;
         }
-        ({ offset, line } = afterFacet);
-        const likeness = facetLikeness(words, below, opensSolid && next === null);
-        if (likeness > (suspect?.likeness ?? 0)) suspect = { error: error as Error, likeness };
-        continue;
+        if (facet) {
+          addFacet(facet, token.line);
+          return { name, doubt };
+        }
       }
-      name.pop();
-      addFacet(facet, token.line);
-      return { name, suspect };
+      name.end = offset;
     }
   };
 
-  /** Whether the words that follow repeat the name. Consumes them if so. */
-  const repeatsName = (name: string[], nameLine: number): boolean => {
+  /** Whether the words that follow on this line repeat the name. Consumes them if so. */
+  const repeatsName = (name: { offset: number; end: number }, nameLine: number): boolean => {
     const start = { offset, line };
-    for (const word of name) {
+    let read = name.offset;
+    for (;;) {
+      const here = { offset, line };
+      at({ offset: read, line: 0 });
+      const expected = nextToken();
+      read = offset;
+      at(here);
+      if (!expected || read > name.end) return true;
       const token = nextToken();
-      if (token?.line === nameLine && token.value === word) continue;
-      ({ offset, line } = start);
+      if (token?.line === nameLine && token.value === expected.value) continue;
+      at(start);
       return false;
     }
-    return true;
   };
 
   const closeSolid = (nameRepeated: boolean) => {
-    if (solid?.suspect) {
-      const needed = nameRepeated ? 3 : normalValues.length > solid.firstFacet ? 2 : 1;
-      if (solid.suspect.likeness >= needed) throw solid.suspect.error;
-    }
+    if (solid?.doubt && !nameRepeated) throw solid.doubt;
     solid = null;
   };
 
@@ -265,12 +279,11 @@ function parseASCIISTL(buffer: ArrayBuffer, limits: ImportLimits): TriangleMesh 
     // A file may hold several solids, so `endsolid` does not end the scan.
     if (keyword === 'solid') {
       closeSolid(false);
-      const firstFacet = normalValues.length;
-      solid = { ...readName(token.line, true), firstFacet };
+      solid = readName(token.line, true);
     } else if (keyword === 'endsolid') {
       closeSolid(solid !== null && repeatsName(solid.name, token.line));
-      const { suspect } = readName(token.line, false);
-      if (suspect && suspect.likeness > 1) throw suspect.error;
+      const { doubt } = readName(token.line, false);
+      if (doubt) throw doubt;
     } else if (keyword === 'facet') {
       addFacet(readFacet(), token.line);
     }
