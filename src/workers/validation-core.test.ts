@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { marchingCubes, type MarchingCubesResult } from '../geometry/marching-cubes';
 import { SAMPLE_SHAPE_DIMENSIONS } from '../geometry/sample-shapes';
 import { generateCubeMesh } from '../geometry/mesh-analysis';
+import { checkTopology } from '../geometry/validation';
 import type { Vec3 } from '../geometry/vec3';
 import { DEFAULT_PARAMS, type SampleShape, type ValidationResult } from '../types/project';
 import { kernelModule } from './kernel/__tests__/kernel-module';
@@ -184,6 +185,27 @@ describe('procedural validation measures outer deviation for every sample shape'
 
 describe('validation with the geometry kernel', () => {
   const kernel = new LatticeKernel(kernelModule);
+
+  it('counts the same fragments when a body is right at the sliver threshold', () => {
+    const cube = (size: number, at: Vec3) => Array.from(generateCubeMesh(size).positions, (value, i) => value + at[i % 3]);
+    // A millionth of the first body's volume, far enough out for rounding to have decided.
+    const positions = new Float32Array([...cube(100, [1001, 1002, 1003]), ...cube(1, [1076, 1077, 1078])]);
+    const mesh = { positions, normals: new Float32Array(positions.length / 3), triCount: positions.length / 9 };
+    const [typescript, wasm] = [checkTopology(mesh), checkTopology(mesh, (soup, triCount) => kernel.census(soup, triCount))];
+    expect(wasm).toEqual(typescript);
+    expect(wasm.disconnected).toMatchObject({ fragmentCount: 1, sliverCount: 1 });
+  });
+
+  it('gives an open part the same deviation where two faces are equally near', () => {
+    const sheet = (z: number) => Array.from({ length: 9 }, (_, i) => 2 * i - 9).flatMap((x) => [x, -1, z, x + 2, -1, z, x + 1, 1, z]);
+    const meshPositions = new Float32Array([...sheet(0.25), ...sheet(-0.25)]);
+    const part = { meshPositions, meshNormals: new Float32Array(meshPositions.length / 3), meshTriCount: meshPositions.length / 9 };
+    const triangle = new Float32Array([-4.1, -0.1, 0, -3.9, -0.1, 0, -4, 0.2, 0]);
+    const request = message(null, { positions: triangle, normals: new Float32Array([0, 0, 1]), triCount: 1 }, part);
+    const [typescript, wasm] = [validateGeneratedResult(request), validateGeneratedResult(request, undefined, kernel)];
+    expect(wasm.outerDeviation).toEqual(typescript.outerDeviation);
+  });
+
   const close = (actual: ValidationResult, expected: ValidationResult) => {
     expect(actual.manifold).toEqual(expected.manifold);
     expect(actual.disconnected).toEqual(expected.disconnected);
