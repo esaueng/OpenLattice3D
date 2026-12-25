@@ -11,7 +11,7 @@ describe('production Glimpse connection', () => {
     expect(config.ratelimits).toContainEqual(expect.objectContaining({ name: 'GLIMPSE_USAGE_LIMITER' }));
   });
 
-  it('serves branch builds at preview URLs, and production only at its own domains', () => {
+  it('serves branch builds at preview URLs, but no workers.dev address of its own for production', () => {
     expect(config).toMatchObject({ preview_urls: true, workers_dev: false });
   });
 

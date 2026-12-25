@@ -29,11 +29,13 @@ export default {
       });
     }
 
-    if (url.pathname === '/api/glimpse/usage') return handleGlimpseUsage(request, env);
+    // Preview and version URLs run with production settings, but must not count as production.
+    const collecting = url.hostname.endsWith('.workers.dev') ? {} : env;
+    if (url.pathname === '/api/glimpse/usage') return handleGlimpseUsage(request, collecting);
     const response = new Response('Not found', { status: 404 });
     // No geometry API exists today. Health, assets and usage relay are excluded.
-    if (url.pathname.startsWith('/api/') && ctx && env.GLIMPSE_BASIC_ENABLED === 'true') {
-      ctx.waitUntil(countApi(env, response.status, performance.now() - started));
+    if (url.pathname.startsWith('/api/') && ctx && collecting.GLIMPSE_BASIC_ENABLED === 'true') {
+      ctx.waitUntil(countApi(collecting, response.status, performance.now() - started));
     }
     return response;
   },

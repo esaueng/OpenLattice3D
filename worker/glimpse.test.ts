@@ -47,6 +47,20 @@ describe('Glimpse relay', () => {
     expect(waitUntil).not.toHaveBeenCalled();
     expect(limit).toHaveBeenCalledWith({ key: 'aggregate-usage' });
   });
+  it.each([
+    ['https://openlattice3d.com', true],
+    ['https://fix-something-openlattice3d.esau.workers.dev', false],
+    ['https://1a2b3c4d-openlattice3d.esau.workers.dev', false],
+  ])('with production settings at %s, sends: %s', async (origin, sends) => {
+    const waitUntil = vi.fn();
+    const usage = new Request(`${origin}/api/glimpse/usage`, {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(value),
+    });
+    expect((await worker.fetch(usage, enabled, { waitUntil })).status).toBe(204);
+    expect(record).toHaveBeenCalledTimes(sends ? 1 : 0);
+    expect((await worker.fetch(new Request(`${origin}/api/nothing`), enabled, { waitUntil })).status).toBe(404);
+    expect(waitUntil).toHaveBeenCalledTimes(sends ? 1 : 0);
+  });
   it('defaults off and tolerates absent bindings with either switch enabled', async () => {
     for (const env of [{}, { ...enabled, GLIMPSE_USAGE_ENABLED: 'false' }, { ...enabled, GLIMPSE: undefined }]) {
       expect((await handleGlimpseUsage(request(), env)).status).toBe(204);
