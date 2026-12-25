@@ -61,6 +61,17 @@ npm run build
 npx wrangler deploy
 ```
 
+Workers Builds gives every other branch a public preview URL, posted on its pull
+request. It uploads branches with production settings, so the analytics switches
+are turned off by its non-production deploy command, in the Worker's build
+settings on Cloudflare:
+
+```bash
+npx wrangler versions upload --var GLIMPSE_BASIC_ENABLED:false --var GLIMPSE_USAGE_ENABLED:false
+```
+
+The `previews` block in `wrangler.jsonc` does the same for `npx wrangler preview`.
+
 Before deploying your own copy, change the Worker name and routes in
 `wrangler.jsonc`; do not reuse the public project domains. Authenticate
 Wrangler using your Cloudflare account (for example, `npx wrangler login`) and
