@@ -116,7 +116,7 @@ describe('shared model intake worker controller', () => {
       worker.onmessage!({ data: { type: 'result', result: { ...stl, format } } });
       expect(await pending).toMatchObject({ kind: 'mesh', format });
     }
-    for (const malformed of [{ ...stl, format: 'step' }, result.result, { ...stl, kind: 'stl' }]) {
+    for (const malformed of [{ ...stl, format: 'iges' }, result.result, { ...stl, kind: 'stl' }]) {
       const worker = new FakeWorker();
       const pending = new ModelIntakeController(() => worker).run(1, meshRequest);
       worker.onmessage!({ data: { type: 'result', result: malformed } });

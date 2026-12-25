@@ -1,6 +1,6 @@
 # OpenLattice3D architecture
 
-OpenLattice3D turns either a procedural solid or an imported STL mesh into a
+OpenLattice3D turns either a procedural solid or an imported part into a
 manufacturing-oriented lattice without sending geometry to a server. Geometry
 uses millimetres throughout. Scalar fields are negative inside material,
 positive outside, and are extracted at iso-value zero.
@@ -119,6 +119,28 @@ Automatic browser persistence is limited to parameters and viewer preferences;
 source and generated mesh buffers remain in memory unless the user exports a
 project JSON file.
 
+### STEP import
+
+The app has no CAD kernel: it works on triangles and distance fields. A STEP file
+holds exact surfaces, so `src/workers/step/step-reader.ts` turns it into triangles
+once, in the import worker, and everything after that is the same as for an STL.
+It uses the file translator of [Remus](https://github.com/esaueng/remus), Rust
+compiled to WebAssembly.
+
+- The translator is 5.5 MB (about 1.8 MB compressed) and is fetched only when a
+  STEP file is opened. A file is recognized by its first word, whatever its name.
+- Curved faces are meshed with a chord tolerance of 0.02 mm (`STEP_TOLERANCE_MM`),
+  an approximation of the CAD surface. The same file always gives the same triangles.
+- Lengths are converted from the unit the file names. A file that names none is
+  refused, not guessed.
+- Every solid body is read, placed by its assembly, into one mesh. More than one
+  body is imported with a warning, because surfaces that touch or overlap confuse
+  inside and outside. Surfaces that enclose no solid are left out.
+- A saved project embeds the triangles, not the STEP file.
+- `src/workers/step/remus/` is a copy of a published Remus build, never edited here.
+  `npm run update:remus -- <commit>` replaces it; `SOURCE.json` records the commit
+  and checksums, which a unit test compares with the files.
+
 ### Import budgets
 
 All geometry enters the browser, so imports are bounded before memory is
@@ -126,6 +148,8 @@ allocated; the constants live in `src/geometry/mesh-limits.ts`:
 
 - STL files: 128 MiB (`MAX_STL_FILE_BYTES`), checked from `File.size` before
   reading and again on the parse entry buffer.
+- STEP files: 128 MiB (`MAX_STEP_FILE_BYTES`) and 2,000,000 entities
+  (`MAX_STEP_ENTITIES`), refused by the reader before it builds a model.
 - Triangles: 5,000,000 (`MAX_MESH_TRIANGLES`), checked on the binary header
   declaration before typed-array sizing and enforced per facet while scanning
   ASCII, so parser arrays never grow past the budget.

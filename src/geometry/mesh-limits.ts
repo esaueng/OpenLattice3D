@@ -38,12 +38,18 @@ export const MAX_PROJECT_FILE_BYTES = 256 * 1024 * 1024;
 //   These structural bounds apply before namespace scopes are copied.
 // - OBJ is text at roughly 2-3x the bytes of binary STL per triangle, so it
 //   gets the project budget rather than the STL one.
+//
+// STEP parts are exact CAD surfaces, turned into triangles on import. The byte
+// cap matches STL, and the entity cap bounds the reader's own model; the
+// triangles it makes count against MAX_MESH_TRIANGLES like any other mesh.
 export const MAX_MESH_VERTICES = 3 * MAX_MESH_TRIANGLES;
 export const MAX_3MF_FILE_BYTES = MAX_STL_FILE_BYTES;
 export const MAX_3MF_UNCOMPRESSED_BYTES = MAX_PROJECT_FILE_BYTES;
 export const MAX_ZIP_ENTRIES = 4096;
 export const MAX_3MF_COMPONENT_INSTANCES = 100_000;
 export const MAX_OBJ_FILE_BYTES = MAX_PROJECT_FILE_BYTES;
+export const MAX_STEP_FILE_BYTES = MAX_STL_FILE_BYTES;
+export const MAX_STEP_ENTITIES = 2_000_000;
 
 export interface ImportLimits {
   maxStlBytes: number;
@@ -56,6 +62,8 @@ export interface ImportLimits {
   maxZipEntries: number;
   maxComponentInstances: number;
   maxObjBytes: number;
+  maxStepBytes: number;
+  maxStepEntities: number;
 }
 
 export const DEFAULT_IMPORT_LIMITS: ImportLimits = {
@@ -69,6 +77,8 @@ export const DEFAULT_IMPORT_LIMITS: ImportLimits = {
   maxZipEntries: MAX_ZIP_ENTRIES,
   maxComponentInstances: MAX_3MF_COMPONENT_INSTANCES,
   maxObjBytes: MAX_OBJ_FILE_BYTES,
+  maxStepBytes: MAX_STEP_FILE_BYTES,
+  maxStepEntities: MAX_STEP_ENTITIES,
 };
 
 export function formatByteCount(bytes: number): string {
@@ -110,14 +120,15 @@ export function addMeshTriangleArea(totalArea: number, triangleArea: number): nu
   return nextArea;
 }
 
-/** Mesh file formats the importer reads. */
-export type MeshFileFormat = 'stl' | '3mf' | 'obj';
-export const MESH_FILE_FORMATS: readonly MeshFileFormat[] = ['stl', '3mf', 'obj'];
-export const MESH_FORMAT_LABEL: Readonly<Record<MeshFileFormat, string>> = { stl: 'STL', '3mf': '3MF', obj: 'OBJ' };
+/** Part file formats the importer reads into a mesh. */
+export type MeshFileFormat = 'step' | 'stl' | '3mf' | 'obj';
+export const MESH_FILE_FORMATS: readonly MeshFileFormat[] = ['step', 'stl', '3mf', 'obj'];
+export const MESH_FORMAT_LABEL: Readonly<Record<MeshFileFormat, string>> = { step: 'STEP', stl: 'STL', '3mf': '3MF', obj: 'OBJ' };
 
 /** The byte budget checked against a mesh file's declared size before reading it. */
 export function meshFileByteBudget(format: MeshFileFormat, limits: ImportLimits = DEFAULT_IMPORT_LIMITS): number {
   if (format === '3mf') return limits.maxThreeMfBytes;
   if (format === 'obj') return limits.maxObjBytes;
+  if (format === 'step') return limits.maxStepBytes;
   return limits.maxStlBytes;
 }

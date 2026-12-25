@@ -18,7 +18,7 @@ export function StartScreen() {
           <button type="button" className="button" onClick={() => intake.loadSample('sphere')}>Try a sample</button>
           <button type="button" className="button" onClick={intake.pickProject}>Open a project</button>
         </div>
-        <p className="start-formats">STL, 3MF or OBJ. You can also drop a file here.</p>
+        <p className="start-formats">STEP, STL, 3MF or OBJ. You can also drop a file here.</p>
         <SampleParts />
       </div>
       <img className="start-picture" src={startPart} width={1200} height={1107} alt="" />

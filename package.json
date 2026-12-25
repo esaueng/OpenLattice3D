@@ -13,6 +13,7 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "build:kernel": "node scripts/build-kernel.mjs",
+    "update:remus": "node scripts/update-remus.mjs",
     "bench:browser": "node scripts/bench-browser.mjs",
     "bench:backends": "node scripts/run-backend-benchmark.mjs",
     "typecheck": "tsc -b",

@@ -2,6 +2,7 @@ import { parseSTL, type TriangleMesh } from '../geometry/stl-parser';
 import { parse3MF } from '../geometry/three-mf-parser';
 import { parseOBJ } from '../geometry/obj-parser';
 import { hasZipSignature } from '../geometry/zip-reader';
+import { hasStepSignature, readStep, STEP_TOLERANCE_MM } from './step/step-reader';
 import { assertFileSizeWithinBudget, DEFAULT_IMPORT_LIMITS, MESH_FORMAT_LABEL, meshFileByteBudget, type MeshFileFormat } from '../geometry/mesh-limits';
 import { alignNormalsToWinding, analyzeMesh, computeSignedVolume, countNormalWindingAgreement, flipMeshOrientation, repairMesh } from '../geometry/mesh-analysis';
 import { parseProjectFile, type ParsedProjectFile } from '../utils/project-file';
@@ -30,7 +31,9 @@ export type MeshUnits =
   /** A unit was declared and coordinates were converted explicitly. */
   | { kind: 'declared'; unit: string; scaleToMm: number }
   /** The format defines a default (3MF: millimeter) but the file did not declare one. */
-  | { kind: 'default-mm' };
+  | { kind: 'default-mm' }
+  /** The file names its unit and its reader has already converted to millimetres (STEP). */
+  | { kind: 'converted' };
 
 export interface ParsedMeshSource {
   format: MeshFileFormat;
@@ -40,6 +43,8 @@ export interface ParsedMeshSource {
   warnings?: string[];
   /** Parser facts, logged as info. */
   notes?: string[];
+  /** Something about the part to say with the import message, as a warning. */
+  caution?: string;
 }
 
 const UNIT_NAMES: Record<string, string> = {
@@ -48,10 +53,12 @@ const UNIT_NAMES: Record<string, string> = {
 
 /**
  * Which parser to use: the extension proposes, the content decides when it is
- * unambiguous. A ZIP signature (`PK\x03\x04`) can only be a 3MF package here.
+ * unambiguous. A ZIP signature (`PK\x03\x04`) can only be a 3MF package here,
+ * and only STEP files open with their standard's number.
  */
 export function detectMeshFormat(bytes: Uint8Array, byExtension: MeshFileFormat): MeshFileFormat {
-  return hasZipSignature(bytes) ? '3mf' : byExtension;
+  if (hasZipSignature(bytes)) return '3mf';
+  return hasStepSignature(bytes) ? 'step' : byExtension;
 }
 
 /** The same import preparation as the UI used, without touching application state. */
@@ -72,6 +79,8 @@ export function prepareMesh(source: ParsedMeshSource, fileName: string): MeshInt
     log(`${label} declares unit "${units.unit}"; no conversion needed.`);
   } else if (units.kind === 'default-mm') {
     log(`${label} declares no unit; millimetres assumed (the ${label} default).`, 'warn');
+  } else if (units.kind === 'converted') {
+    log(`${label} names its own unit; coordinates are in millimetres.`);
   }
   log(`Loaded: ${info.triangleCount} triangles, ${info.vertexCount} vertices`);
   log(`Bounding box: [${info.boundingBox.min.map(v => v.toFixed(1))}] to [${info.boundingBox.max.map(v => v.toFixed(1))}]`);
@@ -98,9 +107,10 @@ export function prepareMesh(source: ParsedMeshSource, fileName: string): MeshInt
   const extents = modelExtents(info, null, 25)!;
   const dims = formatDimensions(extents.size);
   const largest = Math.max(...extents.size);
-  // A declared unit was converted explicitly, so there is nothing to ask.
+  // A unit the file names was converted explicitly, so there is nothing to ask.
   // Otherwise retain the explicit scale prompt; never rescale on a guess.
-  const scalePrompt = units.kind !== 'declared' && largest > 0 && (largest < 5 || largest > 1000);
+  const unitKnown = units.kind === 'declared' || units.kind === 'converted';
+  const scalePrompt = !unitKnown && largest > 0 && (largest < 5 || largest > 1000);
   const unitQuestion = units.kind === 'default-mm'
     ? `This ${label} declares no unit, so millimetres were assumed; is that right?`
     : `${label} files carry no units; is that right?`;
@@ -111,15 +121,16 @@ export function prepareMesh(source: ParsedMeshSource, fileName: string): MeshInt
     info = { ...info, repaired: repaired.repaired };
     const condition = describeMeshCondition(info);
     log(condition.message, 'warn');
-    const detail = conversion ? `${condition.message} Coordinates were ${conversion} to millimetres.` : condition.message;
+    const detail = [condition.message, conversion && `Coordinates were ${conversion} to millimetres.`, source.caution].filter(Boolean).join(' ');
     notice = { level: 'warn', message: `Imported ${fileName} (${dims}), but it is not closed.`, detail, scalePrompt };
   } else {
     log('Mesh is closed and manifold');
     notice = {
-      level: scalePrompt ? 'warn' : 'info',
+      level: scalePrompt || source.caution ? 'warn' : 'info',
       message: scalePrompt
         ? `Imported ${fileName} at ${dims}. ${unitQuestion}`
         : `Imported ${fileName}: ${info.triangleCount.toLocaleString()} triangles, ${dims}${conversion ? ` (${conversion})` : ''}.`,
+      ...(source.caution && { detail: source.caution }),
       scalePrompt,
     };
   }
@@ -136,7 +147,8 @@ export async function prepareMeshFile(buffer: ArrayBuffer, fileName: string, byE
   const bytes = new Uint8Array(buffer);
   const format = detectMeshFormat(bytes, byExtension);
   const notes: string[] = [];
-  if (format !== byExtension) notes.push(`${fileName} is a ZIP package; reading it as 3MF.`);
+  if (format !== byExtension) notes.push(`${fileName} is a ${format === '3mf' ? 'ZIP package' : 'STEP part'}; reading it as ${MESH_FORMAT_LABEL[format]}.`);
+  if (format === 'step') return prepareStep(bytes, fileName, notes);
   if (format === 'stl') return prepareMesh({ format, mesh: parseSTL(buffer), units: { kind: 'unitless' }, notes }, fileName);
   if (format === 'obj') {
     const parsed = parseOBJ(bytes);
@@ -150,6 +162,21 @@ export async function prepareMeshFile(buffer: ArrayBuffer, fileName: string, byE
     units: parsed.declaredUnit === null ? { kind: 'default-mm' } : { kind: 'declared', unit: parsed.declaredUnit, scaleToMm: parsed.scaleToMm },
     warnings: parsed.warnings,
     notes,
+  }, fileName);
+}
+
+async function prepareStep(bytes: Uint8Array, fileName: string, notes: string[]): Promise<MeshIntake> {
+  const part = await readStep(bytes);
+  notes.push(`STEP bodies: ${part.bodies}. Curved faces became triangles to about ${STEP_TOLERANCE_MM} mm.`);
+  return prepareMesh({
+    format: 'step',
+    mesh: part.mesh,
+    units: { kind: 'converted' },
+    notes,
+    warnings: part.hasSurfaces ? ['The file also holds surfaces that enclose no solid; they were left out.'] : [],
+    caution: part.bodies > 1
+      ? `The file holds ${part.bodies} bodies, merged into one part. Where bodies touch or overlap, the lattice will have gaps; join them in your CAD program first.`
+      : undefined,
   }, fileName);
 }
 

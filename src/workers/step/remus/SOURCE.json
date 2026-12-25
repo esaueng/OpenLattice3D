@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/esaueng/remus",
+  "path": "crates/wasm-io/pkg",
+  "commit": "9cca181ea5a846c0bc14a871f5c8ee854c2976a0",
+  "version": "2026.3.59",
+  "sha256": {
+    "remus_wasm_io_bg.wasm": "b0b05d3a1e7887f9479c054bdf9cc1a25f2b78046a1729d80ca1cf9a7a7ad004",
+    "remus_wasm_io_bg.js": "d9d68ea6a87bc55a3bc1d8c1d7555171f79ab6f3e9e7a3351513e6f936b82917",
+    "remus_wasm_io.d.ts": "9910a1fd07c617479ffe2282784c558ae6a0cf37d6002018dafc2fddb2676be4",
+    "LICENSE-APACHE": "ca32932d4cb0f8984fb45747f40757ccc76cb2d8efc022b4fe59bf530406f811",
+    "NOTICE": "83ea83b08e2a6489954c9e179bbf68dfdfc1a2145a210f8e9376ce0357bbf7c9",
+    "THIRD-PARTY-NOTICES.txt": "a52f7f0aef67a3a1a7e6a1b8c84f42be7208328ab99672d51a6411eab0a8edd4"
+  }
+}

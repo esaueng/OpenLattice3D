@@ -1,13 +1,15 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { detectMeshFormat, intakeTransfers, prepareStl, readModelFile } from './model-intake';
 import { computeSignedVolume, countNormalWindingAgreement, generateCubeMesh } from '../geometry/mesh-analysis';
 import { exportBinarySTL } from '../geometry/stl-parser';
 import { create3MF } from '../geometry/three-mf';
-import { DEFAULT_IMPORT_LIMITS, meshFileByteBudget, MESH_FILE_FORMATS } from '../geometry/mesh-limits';
+import { DEFAULT_IMPORT_LIMITS, meshFileByteBudget, MESH_FILE_FORMATS, type MeshFileFormat } from '../geometry/mesh-limits';
 import { buildObj } from '../utils/obj';
 import { MeshBVH } from '../geometry/bvh';
 import { createProjectFile } from '../utils/project-file';
 import { DEFAULT_PARAMS } from '../types/project';
+import { isModelIntake } from '../hooks/model-intake-controller';
+import { assemblyInInches, boredPlate, serveTranslator } from './step/__tests__/step-files';
 
 function cubeFile() {
   const mesh = generateCubeMesh(10);
@@ -97,7 +99,7 @@ describe('worker model intake', () => {
   });
 });
 
-function meshFile(kind: 'stl' | '3mf' | 'obj', name: string, buffer: ArrayBuffer | Uint8Array) {
+function meshFile(kind: MeshFileFormat, name: string, buffer: ArrayBuffer | Uint8Array) {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   const copy = bytes.slice().buffer;
   return { kind, file: { name, size: bytes.byteLength, arrayBuffer: async () => copy } as File };
@@ -139,6 +141,34 @@ function patchCrc(bytes: Uint8Array): Uint8Array {
   }
   return bytes;
 }
+
+describe('worker intake of STEP', () => {
+  beforeEach(() => { serveTranslator(); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('meshes a CAD part in millimetres without asking about its unit', async () => {
+    const part = await readModelFile(meshFile('step', 'plate.step', boredPlate()));
+    if (part.kind !== 'mesh') throw new Error('expected mesh');
+    expect(part).toMatchObject({ format: 'step', info: { isWatertight: true, isManifold: true } });
+    expect(part.notice).toMatchObject({ level: 'info', scalePrompt: false, message: expect.stringMatching(/^Imported plate\.step: \d+ triangles, /) });
+    expect(part.notice.detail).toBeUndefined();
+    expect(isModelIntake(part, 'step')).toBe(true);
+    expect(part.logs.some((entry) => entry.message.includes('to about 0.02 mm'))).toBe(true);
+  });
+
+  it('warns that several bodies became one part', async () => {
+    const assembly = await readModelFile(meshFile('step', 'assembly.stp', assemblyInInches()));
+    if (assembly.kind !== 'mesh') throw new Error('expected mesh');
+    expect(assembly.notice).toMatchObject({ level: 'warn', scalePrompt: false, detail: expect.stringContaining('5 bodies, merged into one part') });
+  });
+
+  it('recognizes a STEP part under another extension', async () => {
+    const part = await readModelFile(meshFile('stl', 'plate.stl', boredPlate()));
+    expect(part).toMatchObject({ kind: 'mesh', format: 'step' });
+    expect(part.kind === 'mesh' && part.logs.some((entry) => entry.message.includes('is a STEP part; reading it as STEP'))).toBe(true);
+    await expect(readModelFile(meshFile('step', 'cube.step', new TextEncoder().encode('solid cube')))).rejects.toThrow('This is not a STEP file');
+  });
+});
 
 describe('worker intake of 3MF and OBJ', () => {
   it('routes a 3MF through orientation, analysis and notice preparation without a unit prompt', async () => {

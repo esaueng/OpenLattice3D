@@ -1,4 +1,4 @@
-// App-wide model intake: drop an STL (or project) anywhere on the workspace, and
+// App-wide model intake: drop a part (or project) anywhere on the workspace, and
 // the one prompt that asks before another model replaces work in progress.
 // Dropped files are read by the same local intake path as the file pickers.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
@@ -20,7 +20,7 @@ export function ModelIntakeLayer() {
         <div className="file-drop-overlay" aria-hidden="true">
           <div className="file-drop-card">
             <UploadIcon size={22} />
-            <strong>Drop an STL, 3MF or OBJ to import it</strong>
+            <strong>Drop a STEP, STL, 3MF or OBJ to import it</strong>
             <span>Millimetres. The file is read on this device and never uploaded.</span>
           </div>
         </div>
