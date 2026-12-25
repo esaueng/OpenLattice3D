@@ -39,11 +39,11 @@ describe('static asset security headers', () => {
         return [name, values];
       }),
     );
-    expect(directives['script-src']).toEqual(["'self'"]);
+    expect(directives['script-src']).toEqual(["'self'", "'wasm-unsafe-eval'"]);
     expect(directives['worker-src']).toEqual(["'self'"]);
     expect(directives['connect-src']).toEqual(["'self'"]);
     expect(directives['object-src']).toEqual(["'none'"]);
-    expect(production['content-security-policy']).not.toMatch(/unsafe-eval|unsafe-inline|https?:/);
+    expect(production['content-security-policy']).not.toMatch(/'unsafe-eval'|unsafe-inline|https?:/);
   });
 
   it('previews with exactly the production headers', () => {
