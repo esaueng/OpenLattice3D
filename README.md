@@ -61,10 +61,12 @@ npm run build
 npx wrangler deploy
 ```
 
-Workers Builds gives every other branch a public preview URL, posted on its pull
+Workers Builds gives every other branch a preview URL, posted on its pull
 request. Each uploaded version, production's included, also has a URL of its own.
-All of them are `workers.dev` addresses, from which the Worker never sends
-analytics; versions uploaded before that rule (#137) do not have it.
+All of them are `workers.dev` addresses. For this project they ask for a sign-in
+(a Cloudflare Access rule, not part of this repository; without one they are
+public). The Worker sends no analytics from them, except for versions uploaded
+before #137.
 
 Before deploying your own copy, change the Worker name and routes in
 `wrangler.jsonc`; do not reuse the public project domains. Authenticate
