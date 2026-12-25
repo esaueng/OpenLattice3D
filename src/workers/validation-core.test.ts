@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { marchingCubes, type MarchingCubesResult } from '../geometry/marching-cubes';
 import { SAMPLE_SHAPE_DIMENSIONS } from '../geometry/sample-shapes';
 import { generateCubeMesh } from '../geometry/mesh-analysis';
+import { checkTopology } from '../geometry/validation';
 import type { Vec3 } from '../geometry/vec3';
-import { DEFAULT_PARAMS, type SampleShape } from '../types/project';
+import { DEFAULT_PARAMS, type SampleShape, type ValidationResult } from '../types/project';
+import { kernelModule } from './kernel/__tests__/kernel-module';
+import { LatticeKernel } from './kernel/kernel';
 import {
   sampleShapeFields,
   unpackSurfaceSamples,
@@ -180,7 +183,69 @@ describe('procedural validation measures outer deviation for every sample shape'
   });
 });
 
-describe('validation of a mesh in pieces', () => {
+describe('validation with the geometry kernel', () => {
+  const kernel = new LatticeKernel(kernelModule);
+
+  it('counts the same fragments when a body is right at the sliver threshold', () => {
+    const cube = (size: number, at: Vec3) => Array.from(generateCubeMesh(size).positions, (value, i) => value + at[i % 3]);
+    // A millionth of the first body's volume, far enough out for rounding to have decided.
+    const positions = new Float32Array([...cube(100, [1001, 1002, 1003]), ...cube(1, [1076, 1077, 1078])]);
+    const mesh = { positions, normals: new Float32Array(positions.length / 3), triCount: positions.length / 9 };
+    const [typescript, wasm] = [checkTopology(mesh), checkTopology(mesh, (soup, triCount) => kernel.census(soup, triCount))];
+    expect(wasm).toEqual(typescript);
+    expect(wasm.disconnected).toMatchObject({ fragmentCount: 1, sliverCount: 1 });
+  });
+
+  it('gives an open part the same deviation where two faces are equally near', () => {
+    const sheet = (z: number) => Array.from({ length: 9 }, (_, i) => 2 * i - 9).flatMap((x) => [x, -1, z, x + 2, -1, z, x + 1, 1, z]);
+    const meshPositions = new Float32Array([...sheet(0.25), ...sheet(-0.25)]);
+    const part = { meshPositions, meshNormals: new Float32Array(meshPositions.length / 3), meshTriCount: meshPositions.length / 9 };
+    const triangle = new Float32Array([-4.1, -0.1, 0, -3.9, -0.1, 0, -4, 0.2, 0]);
+    const request = message(null, { positions: triangle, normals: new Float32Array([0, 0, 1]), triCount: 1 }, part);
+    const [typescript, wasm] = [validateGeneratedResult(request), validateGeneratedResult(request, undefined, kernel)];
+    expect(wasm.outerDeviation).toEqual(typescript.outerDeviation);
+  });
+
+  it('gives an open part the same deviation where rounding tells two faces apart', () => {
+    const corners = [[0.1, 0.1], [8.3, 3.7], [0.1, 5]];
+    const sheet = (z: number, shift: number) => [0, 1, 2].flatMap((i) => [...corners[(i + shift) % 3], z]);
+    const triangle = new Float32Array([1, -1, 0, 1.2, -1, 0, 1, -1.2, 0]);
+    const deviations = [];
+    for (let shift = 0; shift < 9; shift++) {
+      const meshPositions = new Float32Array([...sheet(0.25, shift % 3), ...sheet(-0.25, Math.floor(shift / 3))]);
+      const request = message(null, { positions: triangle, normals: new Float32Array([0, 0, 1]), triCount: 1 }, {
+        meshPositions, meshNormals: new Float32Array(6), meshTriCount: 2,
+      });
+      for (const using of [undefined, kernel]) deviations.push(validateGeneratedResult(request, undefined, using).outerDeviation.maxDeviation);
+    }
+    // The point is under the face listed first, whatever its corner order.
+    for (const deviation of deviations) expect(deviation).toBeCloseTo(deviations[0], 9);
+  });
+
+  const close = (actual: ValidationResult, expected: ValidationResult) => {
+    expect(actual.manifold).toEqual(expected.manifold);
+    expect(actual.disconnected).toEqual(expected.disconnected);
+    expect(actual.warnings).toEqual(expected.warnings);
+    expect(actual.passed).toBe(expected.passed);
+    expect(actual.minThickness.minMeasured).toBeCloseTo(expected.minThickness.minMeasured, 3);
+    expect(actual.minThickness.sampled).toBe(expected.minThickness.sampled);
+    expect(actual.outerDeviation.maxDeviation).toBeCloseTo(expected.outerDeviation.maxDeviation, 3);
+    expect(actual.outerDeviation.sampled).toBe(expected.outerDeviation.sampled);
+    expect(actual.outerDeviation.maxShortfall).toBeCloseTo(expected.outerDeviation.maxShortfall!, 3);
+  };
+
+  it('reaches the same verdict on a sample shape, a holed mesh and an imported mesh', () => {
+    const mesh = generated('torus');
+    const holed = { positions: mesh.positions.slice(90), normals: mesh.normals.slice(30), triCount: mesh.triCount - 10 };
+    const part = generateCubeMesh(SAMPLE_SHAPE_DIMENSIONS.cube.halfSize * 2);
+    const imported = message(null, generated('cube'), {
+      meshPositions: part.positions, meshNormals: part.normals, meshTriCount: part.triCount, keepInTris: [0], keepOutTris: [4],
+    });
+    for (const request of [message('torus', mesh), message('torus', holed), imported]) {
+      close(validateGeneratedResult(request, undefined, kernel), validateGeneratedResult(request));
+    }
+  });
+
   it('accepts the mesh in pieces', () => {
     const { positions, normals, triCount } = generated('sphere');
     const cut = Math.floor(triCount / 3);
