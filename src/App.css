@@ -350,6 +350,13 @@ a { color: inherit; }
 
 .compare { position: absolute; top: 24px; right: 24px; bottom: 24px; left: 232px; }
 
+/* The title keeps to the column of the views, beside the tiles. */
+@media (min-width: 861px) {
+  .is-comparing .stage-head { right: auto; width: 188px; }
+
+  .is-comparing .stage-head h1 { font-size: 20px; line-height: 34.5px; }
+}
+
 .compare-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

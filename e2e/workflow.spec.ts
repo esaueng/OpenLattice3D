@@ -89,6 +89,9 @@ test('the comparison shows twelve lattices and hands over the one that is picked
   await page.getByRole('button', { name: 'Compare lattices' }).click()
   const tiles = page.getByRole('group', { name: 'Lattices on this part' }).getByRole('button')
   await expect(tiles).toHaveCount(12)
+  const title = await page.getByRole('heading', { level: 1 }).boundingBox()
+  const firstTile = await tiles.first().boundingBox()
+  expect(title!.x + title!.width, 'the title ends before the tiles').toBeLessThanOrEqual(firstTile!.x)
   await expect(page.getByText('All previews ready')).toBeAttached({ timeout: 60_000 })
   for (const tile of await tiles.all()) await expect(tile).toContainText(/≈ [\d.]+ g, \d+% filled/)
 
