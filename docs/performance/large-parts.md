@@ -159,8 +159,10 @@ not committed (`measure.ts`, `tile-worker-node.ts`).
   the array buffers.
 - **Browser runs** add the UI, GPU and validation memory above, and imported
   meshes add their BVH (shared, or one copy per worker without isolation).
-  The UI's time estimate (`estimateGenerationTimings`) is a single-thread
-  model and overstates tiled runs.
+- **Time estimate:** the Print section's "About 3 s" (`estimateGenerationTimings`)
+  is fitted to runs on the machine in [wasm-kernel.md](wasm-kernel.md); they are
+  the cases of `generation-estimate.test.ts`. It assumes the WebAssembly kernel.
+  Slower computers, and the TypeScript fallback, take longer than it says.
 
 ## Raising the limits further
 

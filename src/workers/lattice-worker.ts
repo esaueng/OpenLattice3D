@@ -44,7 +44,7 @@ import {
   TILE_SIZE,
   tileWorkerCount,
 } from './tiled-generation';
-import { estimateGenerationTimings, formatDuration } from './generation-estimate';
+import { estimateGenerationTimings, formatDuration, secondsLeft } from './generation-estimate';
 import { surfaceSampleTargetCount } from './surface-sampling-limits';
 import {
   buildMeshSampler,
@@ -462,7 +462,6 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
 
   if (msg.type === 'generate') {
     try {
-      const generationStart = performance.now();
       const progressReporter = createProgressReporter((response) => postMessage(response));
       const params = msg.params!;
       const generationSeed = normalizeGenerationSeed(msg.generationSeed);
@@ -733,18 +732,18 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         }
       }
 
-      const initialEstimate = estimateGenerationTimings(params, resolution, !shape);
-      let smoothedMarchSeconds = initialEstimate.marchSeconds;
-      let estimateLabel = formatDuration(initialEstimate.preSeconds + initialEstimate.marchSeconds);
+      const { generationSeconds } = estimateGenerationTimings({
+        params,
+        grid: resolution,
+        voxelMm: Math.max(...bounds.max.map((max, axis) => max - bounds.min[axis])) / resolution,
+        meshTriangles: shape ? null : msg.meshTriCount!,
+      });
       postMessage({
         type: 'progress',
         progress: 0.12,
-        message: `Estimated generation time: ~${estimateLabel}`
+        message: `Estimated generation time: ~${formatDuration(generationSeconds)}`
       } as WorkerResponse);
 
-      // Run marching cubes
-      const marchingStart = performance.now();
-      const preSecondsActual = (marchingStart - generationStart) / 1000;
       const sdfToSample = surfaceHexSdf ?? sdf;
       const cells: Vec3 = [resolution, resolution, resolution];
       const spacing: Vec3 = [
@@ -792,6 +791,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
       }
       sealFieldBoundary(field, cells, 0);
 
+      const marchingStart = performance.now();
       let lastMarchingPercent = -5;
       const rawResult = marchingCubesFromField(field, bounds, cells, 0, (frac) => {
         if (cancelled) throw new Error('Cancelled');
@@ -799,20 +799,10 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         if (percent < 100 && percent < lastMarchingPercent + 5) return;
         lastMarchingPercent = percent;
         const overallProgress = 0.45 + frac * 0.39;
-        const elapsedSeconds = (performance.now() - generationStart) / 1000;
-        const marchElapsedSeconds = Math.max(0, elapsedSeconds - preSecondsActual);
-        if (frac > 0.02) {
-          const dynamicMarchTotal = marchElapsedSeconds / frac;
-          smoothedMarchSeconds = smoothedMarchSeconds * 0.7 + dynamicMarchTotal * 0.3;
-        }
-        const remainingSeconds = Math.max(
-          0,
-          preSecondsActual + smoothedMarchSeconds - elapsedSeconds
-        );
-        estimateLabel = formatDuration(remainingSeconds);
+        const remaining = secondsLeft((performance.now() - marchingStart) / 1000, frac);
         progressReporter.report(
           overallProgress,
-          `Marching cubes: ${percent}% (~${estimateLabel} remaining)`,
+          `Marching cubes: ${percent}%${remaining === null ? '' : ` (~${formatDuration(remaining)} remaining)`}`,
         );
       }, { vertexIds: true });
 
