@@ -3,7 +3,7 @@ import { analyzeMesh, computeSignedVolume } from '../../geometry/mesh-analysis';
 import { DEFAULT_IMPORT_LIMITS } from '../../geometry/mesh-limits';
 import { failureCause } from '../../utils/failure-cause';
 import { RemusIo } from './remus/remus_wasm_io_bg.js';
-import { hasStepSignature, readStep, STEP_TOLERANCE_MM } from './step-reader';
+import { hasStepSignature, READER_MEMORY_PAGES, readStep, STEP_TOLERANCE_MM } from './step-reader';
 import { assemblyInInches, boredPlate, copiedTranslator, edited, serveTranslator } from './__tests__/step-files';
 
 const size = (positions: Float32Array) => {
@@ -23,7 +23,12 @@ describe('STEP reader', () => {
     vi.stubGlobal('fetch', async () => new Response('<!doctype html>'));
     await expect(readStep(boredPlate())).rejects.toThrow(/could not be loaded/);
     const serve = serveTranslator();
+    const instantiate = vi.spyOn(WebAssembly, 'instantiate');
     expect((await readStep(boredPlate())).bodies).toBe(1);
+    // The reader that was loaded cannot take more than its share of memory.
+    const { instance } = await (instantiate.mock.results[0].value as unknown as Promise<WebAssembly.WebAssemblyInstantiatedSource>);
+    const memory = instance.exports.memory as WebAssembly.Memory;
+    expect(() => memory.grow(READER_MEMORY_PAGES - memory.buffer.byteLength / 65536 + 1)).toThrow(RangeError);
     expect((await readStep(boredPlate())).bodies).toBe(1);
     expect(serve).toHaveBeenCalledOnce();
   });
@@ -72,7 +77,8 @@ describe('STEP reader', () => {
     await expect(readStep(onlySurfaces)).rejects.toThrow('It holds surfaces but no solid body.');
     const both = edited(boredPlate(), (text) => text.replace(solid, `${solid}\n${surface.replace('#201', '#9001')}`));
     expect(await readStep(both)).toMatchObject({ bodies: 1, hasSurfaces: true });
-    const named = edited(boredPlate(), (text) => text.replace(solid, solid.replace("''", "'SHELL_BASED_SURFACE_MODEL'")));
+    const named = edited(boredPlate(), (text) => text.replace(solid, solid.replace("''", "'It''s a SHELL_BASED_SURFACE_MODEL (copy)'"))
+      .replace('DATA;', 'DATA;\n/* SHELL_BASED_SURFACE_MODEL (none) */'));
     expect(await readStep(named)).toMatchObject({ bodies: 1, hasSurfaces: false });
     const neither = edited(boredPlate(), () => 'ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n');
     await expect(readStep(neither)).rejects.toThrow('It holds no solid body.');

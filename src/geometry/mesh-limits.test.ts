@@ -33,7 +33,7 @@ describe('import byte budgets', () => {
       maxZipEntries: 4096,
       maxComponentInstances: 100_000,
       maxObjBytes: 256 * 1024 * 1024,
-      maxStepBytes: 128 * 1024 * 1024,
+      maxStepBytes: 32 * 1024 * 1024,
       maxStepEntities: 2_000_000,
     });
   });

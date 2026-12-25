@@ -39,16 +39,17 @@ export const MAX_PROJECT_FILE_BYTES = 256 * 1024 * 1024;
 // - OBJ is text at roughly 2-3x the bytes of binary STL per triangle, so it
 //   gets the project budget rather than the STL one.
 //
-// STEP parts are exact CAD surfaces, turned into triangles on import. The byte
-// cap matches STL, and the entity cap bounds the reader's own model; the
-// triangles it makes count against MAX_MESH_TRIANGLES like any other mesh.
+// STEP parts are exact CAD surfaces, turned into triangles on import. Reading one
+// takes up to about 27 times its size (measured), so the byte cap is what fits the
+// reader's own memory limit (READER_MEMORY_PAGES in step-reader.ts). The triangles
+// it makes count against MAX_MESH_TRIANGLES like any other mesh.
 export const MAX_MESH_VERTICES = 3 * MAX_MESH_TRIANGLES;
 export const MAX_3MF_FILE_BYTES = MAX_STL_FILE_BYTES;
 export const MAX_3MF_UNCOMPRESSED_BYTES = MAX_PROJECT_FILE_BYTES;
 export const MAX_ZIP_ENTRIES = 4096;
 export const MAX_3MF_COMPONENT_INSTANCES = 100_000;
 export const MAX_OBJ_FILE_BYTES = MAX_PROJECT_FILE_BYTES;
-export const MAX_STEP_FILE_BYTES = MAX_STL_FILE_BYTES;
+export const MAX_STEP_FILE_BYTES = 32 * 1024 * 1024;
 export const MAX_STEP_ENTITIES = 2_000_000;
 
 export interface ImportLimits {

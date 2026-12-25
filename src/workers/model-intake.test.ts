@@ -178,7 +178,11 @@ describe('worker intake of STEP', () => {
     const { buffer } = cubeFile();
     new Uint8Array(buffer).set(new TextEncoder().encode('ISO-10303-21;'));
     expect(detectMeshFormat(new Uint8Array(buffer), 'stl')).toBe('stl');
-    expect(await readModelFile(meshFile('stl', 'cube.stl', buffer))).toMatchObject({ kind: 'mesh', format: 'stl', info: { triangleCount: 12 } });
+    const padded = new Uint8Array(buffer.byteLength + 2);
+    padded.set(new Uint8Array(buffer));
+    for (const file of [buffer, padded]) {
+      expect(await readModelFile(meshFile('stl', 'cube.stl', file))).toMatchObject({ kind: 'mesh', format: 'stl', info: { triangleCount: 12 } });
+    }
   });
 
   it('recognizes a STEP part under another extension', async () => {

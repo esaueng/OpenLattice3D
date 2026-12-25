@@ -19,13 +19,14 @@ const BINARY_TRIANGLE_BYTES = 50;
 /** Parse binary or ASCII STL from ArrayBuffer.
  *  Throws on truncated, empty, oversized, or unrecognizable input. */
 /**
- * Whether the size is what a binary STL's triangle count calls for. Its first 80
- * bytes are free text, so they may look like the start of another format.
+ * Whether the triangles a binary STL header would declare are there. Its first 80
+ * bytes are free text, so they may look like the start of another format; a text
+ * file has letters where the count is, which ask for gigabytes of triangles.
  */
-export function hasBinarySTLSize(bytes: Uint8Array): boolean {
+export function holdsBinarySTL(bytes: Uint8Array): boolean {
   if (bytes.byteLength < BINARY_HEADER_BYTES) return false;
   const triCount = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(80, true);
-  return Math.abs(BINARY_HEADER_BYTES + triCount * BINARY_TRIANGLE_BYTES - bytes.byteLength) <= 1;
+  return triCount > 0 && BINARY_HEADER_BYTES + triCount * BINARY_TRIANGLE_BYTES <= bytes.byteLength;
 }
 
 export function parseSTL(buffer: ArrayBuffer, limits: ImportLimits = DEFAULT_IMPORT_LIMITS): TriangleMesh {
@@ -39,7 +40,14 @@ export function parseSTL(buffer: ArrayBuffer, limits: ImportLimits = DEFAULT_IMP
 
   if (headerStr.startsWith('solid')) {
     // Could be ASCII, or binary with a "solid" header - check expected binary size
-    if (hasBinarySTLSize(new Uint8Array(buffer))) return parseBinarySTL(buffer, limits);
+    if (buffer.byteLength >= BINARY_HEADER_BYTES) {
+      const view = new DataView(buffer);
+      const triCount = view.getUint32(80, true);
+      const expectedBinarySize = BINARY_HEADER_BYTES + triCount * BINARY_TRIANGLE_BYTES;
+      if (Math.abs(expectedBinarySize - buffer.byteLength) <= 1) {
+        return parseBinarySTL(buffer, limits);
+      }
+    }
     const ascii = parseASCIISTL(buffer, limits);
     if (ascii.triCount > 0) return ascii;
     if (buffer.byteLength >= BINARY_HEADER_BYTES) return parseBinarySTL(buffer, limits);

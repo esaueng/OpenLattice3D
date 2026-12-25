@@ -4,6 +4,7 @@
 import { assertFileSizeWithinBudget, DEFAULT_IMPORT_LIMITS, type ImportLimits } from '../../geometry/mesh-limits';
 import { parseSTL, type TriangleMesh } from '../../geometry/stl-parser';
 import { DiagnosedError } from '../../utils/failure-cause';
+import { limitMemory } from './limit-memory';
 import * as remus from './remus/remus_wasm_io_bg.js';
 
 /**
@@ -19,6 +20,13 @@ export const STEP_TOLERANCE_MM = 0.02;
  */
 const ROUGH_TOLERANCE_MM = 8 * STEP_TOLERANCE_MM;
 const FINE_GROWTH = 10;
+
+/**
+ * The most memory the reader may take, whatever a file asks of it: 1 GiB. The
+ * largest file allowed needs less to be read, and a mesh at the triangle limit
+ * about 600 MiB. Past it the reader stops, and so does only this import.
+ */
+export const READER_MEMORY_PAGES = 1024 * 16;
 
 const SIGNATURE = 'ISO-10303-21';
 const OTHER_FORMATS = 'Try exporting it again, or export an STL or 3MF instead.';
@@ -63,8 +71,8 @@ function loadTranslator(): Promise<remus.RemusIo> {
   translator ??= (async () => {
     const response = await fetch(new URL('./remus/remus_wasm_io_bg.wasm', import.meta.url));
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const module = await WebAssembly.compile(await response.arrayBuffer());
-    const { exports } = await WebAssembly.instantiate(module, { './remus_wasm_io_bg.js': remus });
+    const binary = limitMemory(new Uint8Array(await response.arrayBuffer()), READER_MEMORY_PAGES);
+    const { instance: { exports } } = await WebAssembly.instantiate(binary, { './remus_wasm_io_bg.js': remus });
     remus.__wbg_set_wasm(exports);
     (exports.__wbindgen_start as () => void)();
     return new remus.RemusIo();
@@ -88,6 +96,16 @@ function attempt<T>(call: () => T): T {
   }
 }
 
+/** Whether the file has a surface model, as opposed to those words in a name or a comment. */
+function holdsSurfaces(text: string): boolean {
+  const entity = 'SHELL_BASED_SURFACE_MODEL';
+  if (!text.includes(entity)) return false;
+  for (const [token] of text.matchAll(/'[^']*'|\/\*[^]*?\*\/|\bSHELL_BASED_SURFACE_MODEL\b/g)) {
+    if (token === entity) return true;
+  }
+  return false;
+}
+
 const triangleCount = (binaryStl: Uint8Array) => (binaryStl.byteLength - 84) / 50;
 
 /**
@@ -102,7 +120,7 @@ export async function readStep(bytes: Uint8Array, limits: ImportLimits = DEFAULT
   // No byte limit here: re-encoding may add to a size that has passed the check above.
   const solids = attempt(() => reader.importStepStructure(utf8, undefined, limits.maxStepEntities));
   const { solidCount } = JSON.parse(solids.report) as { solidCount: number };
-  const hasSurfaces = /\bSHELL_BASED_SURFACE_MODEL\s*\(/.test(text);
+  const hasSurfaces = holdsSurfaces(text);
   if (solidCount === 0) {
     throw new Error(hasSurfaces
       ? 'It holds surfaces but no solid body. Join them into a closed solid in your CAD program first.'
@@ -123,8 +141,9 @@ export async function readStep(bytes: Uint8Array, limits: ImportLimits = DEFAULT
       stl = reader.exportStl(bodies, STEP_TOLERANCE_MM);
       toleranceMm = STEP_TOLERANCE_MM;
     } catch {
-      // The reader also limits the work on one face, which a very large curved
-      // face passes at this tolerance. The rough mesh is complete, so it stands.
+      // Out of memory after all, or past the reader's own limit for one face,
+      // which a very large curved face is at this tolerance. The rough mesh is
+      // complete, so it stands.
     }
   }
   return {

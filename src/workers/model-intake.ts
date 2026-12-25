@@ -1,4 +1,4 @@
-import { hasBinarySTLSize, parseSTL, type TriangleMesh } from '../geometry/stl-parser';
+import { holdsBinarySTL, parseSTL, type TriangleMesh } from '../geometry/stl-parser';
 import { parse3MF } from '../geometry/three-mf-parser';
 import { parseOBJ } from '../geometry/obj-parser';
 import { hasZipSignature } from '../geometry/zip-reader';
@@ -59,7 +59,7 @@ const UNIT_NAMES: Record<string, string> = {
  */
 export function detectMeshFormat(bytes: Uint8Array, byExtension: MeshFileFormat): MeshFileFormat {
   if (hasZipSignature(bytes)) return '3mf';
-  if (hasStepSignature(bytes) && !hasBinarySTLSize(bytes)) return 'step';
+  if (hasStepSignature(bytes) && !holdsBinarySTL(bytes)) return 'step';
   return byExtension;
 }
 

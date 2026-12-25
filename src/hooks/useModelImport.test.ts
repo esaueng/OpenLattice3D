@@ -347,6 +347,16 @@ describe('STEP intake', () => {
     expect(notice()?.message).toContain('Imported second.step');
   });
 
+  it('shows why a dropped file was refused, even while a part is being read', async () => {
+    const intake = controls();
+    const importing = intake.importFile(stepFile('plate.step'));
+    await intake.importFile({ name: 'drawing.pdf', size: 10 } as File);
+    expect(reading()).toBeNull();
+    expect(notice()).toMatchObject({ level: 'error', message: expect.stringContaining('Could not import drawing.pdf') });
+    await importing;
+    expect(notice()?.message).toContain('Imported plate.step');
+  });
+
   it('stops saying it is reading once another part takes over', async () => {
     const intake = controls();
     const importing = intake.importFile(stepFile('slow.step'));

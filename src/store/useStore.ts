@@ -944,7 +944,8 @@ export const useStore = create<AppState>((set, get) => ({
 
   setValidation: (validation) => set({ validation, validationProgress: null }),
 
-  setImportNotice: (notice) => set({ importNotice: notice }),
+  // News is shown at once, even while a part is being read.
+  setImportNotice: (notice) => set(notice ? { importNotice: notice, readingPart: null } : { importNotice: null }),
 
   setReadingPart: (part) => set({ readingPart: part }),
 

@@ -152,8 +152,9 @@ allocated; the constants live in `src/geometry/mesh-limits.ts`:
 
 - STL files: 128 MiB (`MAX_STL_FILE_BYTES`), checked from `File.size` before
   reading and again on the parse entry buffer.
-- STEP files: 128 MiB (`MAX_STEP_FILE_BYTES`) and 2,000,000 entities
-  (`MAX_STEP_ENTITIES`), refused by the reader before it builds a model.
+- STEP files: 32 MiB (`MAX_STEP_FILE_BYTES`) and 2,000,000 entities
+  (`MAX_STEP_ENTITIES`), refused before a model is built. The reader itself may
+  take 1 GiB of memory (`READER_MEMORY_PAGES`); past that only the import fails.
 - Triangles: 5,000,000 (`MAX_MESH_TRIANGLES`), checked on the binary header
   declaration before typed-array sizing and enforced per facet while scanning
   ASCII, so parser arrays never grow past the budget.
