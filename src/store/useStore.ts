@@ -4,14 +4,14 @@ import type { LatticeParams, MeshInfo, ValidationResult, ProcessPreset, LatticeT
 import { DEFAULT_PARAMS, paramValuesEqual, PROCESS_DEFAULTS, sanitizeLatticeParams } from '../types/project';
 import type { TriangleMesh } from '../geometry/stl-parser';
 import type { MarchingCubesResult } from '../geometry/marching-cubes';
-import { DEFAULT_VIEWER_BACKGROUND, normalizeViewerBackground } from '../utils/viewer-color';
+import { DEFAULT_VIEWER_BACKGROUND, FORMER_DEFAULT_BACKGROUND, normalizeViewerBackground } from '../utils/viewer-color';
 import {
   createReseedValue,
   DEFAULT_GENERATION_SEED,
   normalizeGenerationSeed,
 } from '../geometry/deterministic-random';
 import type { GenerationSnapshot } from './generation-snapshot';
-import { defaultBrushRadius } from '../utils/model-summary';
+import { boundingBoxSize, defaultBrushRadius, modelExtents } from '../utils/model-summary';
 import { trackDiagnostic } from '../analytics';
 import { analyzeMesh } from '../geometry/mesh-analysis';
 import { closeBoundaryLoops } from '../geometry/mesh-repair';
@@ -19,13 +19,11 @@ import { closeBoundaryLoops } from '../geometry/mesh-repair';
 /** Saving or restoring the local project state failed. Only the fixed code is reported. */
 const storageFailed = () => trackDiagnostic('error_storage');
 
-export type ViewMode = 'original' | 'lattice' | 'cross_section' | 'xray';
+/** Cut open, whole part and X-ray. All of them show the draft until a full result exists. */
+export type ViewMode = 'cross_section' | 'lattice' | 'xray';
 
-/** The guided workflow's steps, in order. Never persisted. */
-export type WorkflowStep = 'model' | 'regions' | 'lattice' | 'shell' | 'generate' | 'results';
-
-/** Camera presets reachable from the DOM; the view cube adds corner views of its own. */
-export type CameraPreset = 'x' | 'y' | 'z' | 'iso';
+/** 'cut' looks at the open face of the current cut. */
+export type CameraPreset = 'x' | 'y' | 'z' | 'iso' | 'cut';
 
 export type ClipAxis = 'x' | 'y' | 'z';
 
@@ -33,6 +31,11 @@ export interface ClipPlaneState {
   axis: ClipAxis;
   position: number;   // 0..1 normalized across bounding box
   flipped: boolean;
+}
+
+/** Halfway across the part's thinner horizontal side, so the cut shows as much of the inside as it can. */
+export function defaultClipPlane(size: readonly [number, number, number] | null): ClipPlaneState {
+  return { axis: size && size[0] < size[1] ? 'x' : 'y', position: 0.5, flipped: false };
 }
 
 export interface LogEntry {
@@ -62,15 +65,6 @@ type PolygonOverrideBackup = Pick<LatticeParams, (typeof POLYGON_OVERRIDE_KEYS)[
 function isPolygonSurfaceType(type: LatticeType): boolean {
   return type === 'hexagon' || type === 'triangle';
 }
-
-/** Progress of the multiview queue, mirrored from DemoGridView for the statusbar. */
-export interface DemoQueueState {
-  done: number;
-  running: number;
-  total: number;
-}
-
-const IDLE_DEMO_QUEUE: DemoQueueState = { done: 0, running: 0, total: 0 };
 
 export interface PinnedRun {
   resultMesh: MarchingCubesResult;
@@ -107,8 +101,6 @@ interface PersistedState {
   showBuildPlateGrid: boolean;
   brushRadius: number;
 }
-
-type DemoParamsByType = Partial<Record<LatticeType, LatticeParams>>;
 
 /** One undo step: painted faces plus the parameters and seed at that moment. */
 type SelectionSnapshot = {
@@ -193,12 +185,25 @@ interface PersistedAppState extends PersistedState {
 }
 
 const SAMPLE_SHAPES: readonly SampleShape[] = ['sphere', 'cube', 'cylinder', 'torus', 'capsule'];
-const VIEW_MODES: readonly ViewMode[] = ['original', 'lattice', 'cross_section', 'xray'];
+const VIEW_MODES: readonly ViewMode[] = ['cross_section', 'lattice', 'xray'];
+/** Saved state older than this belongs to the dark, tabbed layout; its view settings do not carry over. */
+const PERSISTENCE_VERSION = 4;
 
 function finiteVector3(value: unknown): ViewerVector3 | null {
   if (!Array.isArray(value) || value.length !== 3) return null;
   if (!value.every((entry) => typeof entry === 'number' && Number.isFinite(entry))) return null;
   return [value[0], value[1], value[2]];
+}
+
+function isCurrentLayout(snapshot: object): boolean {
+  const { version } = snapshot as { version?: unknown };
+  return typeof version === 'number' && version >= PERSISTENCE_VERSION;
+}
+
+/** A backdrop someone chose is kept; the old default becomes the new one. */
+function backgroundFromBefore(value: unknown): string {
+  const color = normalizeViewerBackground(value);
+  return color === FORMER_DEFAULT_BACKGROUND ? DEFAULT_VIEWER_BACKGROUND : color;
 }
 
 function normalizeViewerCameraState(value: unknown): ViewerCameraState | null {
@@ -217,6 +222,7 @@ function normalizePersistedState(value: unknown): PersistedState {
   const candidate = typeof value === 'object' && value !== null
     ? value as Partial<PersistedState>
     : {};
+  const sameLayout = isCurrentLayout(candidate);
   const sanitizedParams = sanitizeLatticeParams(candidate.params).params;
   const sampleShape = SAMPLE_SHAPES.includes(candidate.sampleShape as SampleShape)
     ? candidate.sampleShape as SampleShape
@@ -227,10 +233,10 @@ function normalizePersistedState(value: unknown): PersistedState {
     && candidate.sphereRadius <= 500
     ? candidate.sphereRadius
     : 25;
-  const viewMode = VIEW_MODES.includes(candidate.viewMode as ViewMode)
+  const viewMode = sameLayout && VIEW_MODES.includes(candidate.viewMode as ViewMode)
     ? candidate.viewMode as ViewMode
-    : 'original';
-  const clipCandidate = candidate.clipPlane;
+    : 'cross_section';
+  const clipCandidate = sameLayout ? candidate.clipPlane : undefined;
   const clipPlane: ClipPlaneState = clipCandidate
     && ['x', 'y', 'z'].includes(clipCandidate.axis)
     && typeof clipCandidate.position === 'number'
@@ -241,7 +247,7 @@ function normalizePersistedState(value: unknown): PersistedState {
         position: Math.max(0, Math.min(1, clipCandidate.position)),
         flipped: clipCandidate.flipped,
       }
-    : { axis: 'z', position: 0.5, flipped: false };
+    : defaultClipPlane(modelExtents(null, sampleShape, sphereRadius)?.size ?? null);
   const brushRadius = typeof candidate.brushRadius === 'number'
     && Number.isFinite(candidate.brushRadius)
     && candidate.brushRadius >= 0
@@ -257,8 +263,8 @@ function normalizePersistedState(value: unknown): PersistedState {
     sphereRadius,
     viewMode,
     clipPlane,
-    viewerBackground: normalizeViewerBackground(candidate.viewerBackground),
-    showBuildPlateGrid: candidate.showBuildPlateGrid !== false,
+    viewerBackground: sameLayout ? normalizeViewerBackground(candidate.viewerBackground) : backgroundFromBefore(candidate.viewerBackground),
+    showBuildPlateGrid: sameLayout && candidate.showBuildPlateGrid === true,
     brushRadius,
   };
 }
@@ -294,7 +300,7 @@ function loadLegacyPersistedState(): PersistedState | null {
 function saveLegacyPersistedState(s: PersistedState) {
   try {
     if (!canUseBrowserStorage()) return;
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: PERSISTENCE_VERSION, ...s }));
   } catch { storageFailed(); /* quota exceeded: the app keeps working */ }
 }
 
@@ -387,21 +393,6 @@ async function clearPersistedAppState(): Promise<void> {
 
 const persisted = loadLegacyPersistedState();
 
-const ALL_LATTICE_TYPES: LatticeType[] = [
-  'gyroid',
-  'schwarzP',
-  'schwarzD',
-  'neovius',
-  'iwp',
-  'bcc',
-  'octet',
-  'diamond',
-  'hexagon',
-  'triangle',
-  'voronoi',
-  'spinodal',
-];
-
 function paramsForType(base: LatticeParams, type: LatticeType): LatticeParams {
   const isPolygonSurface = type === 'hexagon' || type === 'triangle';
   return {
@@ -424,16 +415,37 @@ function paramsForType(base: LatticeParams, type: LatticeType): LatticeParams {
   };
 }
 
-function defaultParamsForType(type: LatticeType): LatticeParams {
-  return paramsForType(DEFAULT_PARAMS, type);
-}
-
-function seedDemoParamsMap(existing: DemoParamsByType): DemoParamsByType {
-  const out: DemoParamsByType = { ...existing };
-  for (const type of ALL_LATTICE_TYPES) {
-    if (!out[type]) out[type] = defaultParamsForType(type);
+/**
+ * The settings after switching to another lattice. Hexagon and triangle bring
+ * their own band and sizes; switching away gives back what they replaced,
+ * unless it was changed since. Also what each tile of the comparison uses.
+ */
+export function switchLatticeType(
+  state: { params: LatticeParams; polygonOverrideBackup: PolygonOverrideBackup | null },
+  type: LatticeType,
+): { params: LatticeParams; polygonOverrideBackup: PolygonOverrideBackup | null } {
+  const { params, polygonOverrideBackup } = state;
+  if (type === params.latticeType) return { params, polygonOverrideBackup };
+  const wasPolygon = isPolygonSurfaceType(params.latticeType);
+  const willBePolygon = isPolygonSurfaceType(type);
+  // Hexagon <-> Triangle share the surface-mode defaults; keep the user's values.
+  if (willBePolygon && wasPolygon) return { params: { ...params, latticeType: type }, polygonOverrideBackup };
+  if (willBePolygon) {
+    const backup = {} as PolygonOverrideBackup;
+    for (const key of POLYGON_OVERRIDE_KEYS) (backup as Record<string, unknown>)[key] = params[key];
+    return { params: paramsForType(params, type), polygonOverrideBackup: backup };
   }
-  return out;
+  if (wasPolygon) {
+    const polygonDefaults = paramsForType(DEFAULT_PARAMS, params.latticeType);
+    // What they replaced is forgotten when the page reloads; the usual defaults stand in for it.
+    const before = polygonOverrideBackup ?? DEFAULT_PARAMS;
+    const restored: Partial<LatticeParams> = {};
+    for (const key of POLYGON_OVERRIDE_KEYS) {
+      if (params[key] === polygonDefaults[key]) (restored as Record<string, unknown>)[key] = before[key];
+    }
+    return { params: { ...params, ...restored, latticeType: type }, polygonOverrideBackup: null };
+  }
+  return { params: paramsForType(params, type), polygonOverrideBackup };
 }
 
 interface AppState {
@@ -462,7 +474,6 @@ interface AppState {
   // Params
   params: LatticeParams;
   generationSeed: number;
-  demoParamsByType: DemoParamsByType;
   /** The user's values before a polygon type overwrote them; restored on switching back. */
   polygonOverrideBackup: PolygonOverrideBackup | null;
 
@@ -475,7 +486,6 @@ interface AppState {
   /** Inputs the current resultMesh was generated from; null when no result. */
   resultSnapshot: GenerationSnapshot | null;
   importNotice: ImportNotice | null;
-  demoQueue: DemoQueueState;
   /** 0..1 while the validation worker runs, null otherwise. */
   validationProgress: number | null;
   /** Draw the validation's thin-feature samples over the result. */
@@ -496,9 +506,8 @@ interface AppState {
   viewportResetSignal: number;
   cameraViewRequest: { view: CameraPreset | null; signal: number };
   viewerCameraState: ViewerCameraState | null;
-  demoModeActive: boolean;
-  demoRunId: number;
-  demoSuspended: SuspendedResult | null;
+  /** The stage shows this part in every lattice instead of one. */
+  comparing: boolean;
 
   // Logs
   logs: LogEntry[];
@@ -507,9 +516,6 @@ interface AppState {
   persistenceHydrated: boolean;
   /** Parameters came back from a saved session; generated results never do. */
   sessionRestored: boolean;
-
-  // Workflow
-  workflowStep: WorkflowStep;
 
   // Actions
   beginModelIntake: () => number;
@@ -529,7 +535,6 @@ interface AppState {
   paintTriangles: (triIndices: number[], additive: boolean) => void;
   toggleKeepOut: (triIdx: number) => void;
   toggleKeepIn: (triIdx: number) => void;
-  selectAllKeepOut: () => void;
   /** Add faces to one region as a single undoable step (keyboard bulk selection). */
   markFaces: (triIndices: readonly number[], region: 'keep_out' | 'keep_in') => void;
   clearSelection: () => void;
@@ -551,7 +556,6 @@ interface AppState {
   pinCurrentResult: () => void;
   unpinResult: () => void;
   setShowPinnedRun: (show: boolean) => void;
-  setDemoQueue: (queue: DemoQueueState) => void;
   setValidation: (validation: ValidationResult | null) => void;
   setViewMode: (mode: ViewMode) => void;
   setClipPlane: (partial: Partial<ClipPlaneState>) => void;
@@ -559,10 +563,8 @@ interface AppState {
   setShowBuildPlateGrid: (show: boolean) => void;
   resetViewport: () => void;
   requestCameraView: (view: CameraPreset) => void;
-  setWorkflowStep: (step: WorkflowStep) => void;
   setViewerCameraState: (cameraState: ViewerCameraState | null) => void;
-  setDemoModeActive: (active: boolean) => void;
-  startDemoRun: () => void;
+  setComparing: (comparing: boolean) => void;
   importParams: (imported: Partial<LatticeParams>) => void;
   restoreProject: (project: ProjectRestoreState) => void;
   addLog: (message: string, level?: 'info' | 'warn' | 'error') => void;
@@ -579,30 +581,9 @@ export const SAMPLE_SHAPE_INFO: Record<SampleShape, { label: string; fileName: s
   capsule:  { label: 'Capsule (R=12 H=30mm)', fileName: 'Capsule R=12 H=30mm' },
 };
 
-interface ViewAvailability {
-  demoModeActive: boolean;
-  originalMesh: TriangleMesh | null;
-  sphereMode: boolean;
-  resultMesh: MarchingCubesResult | null;
-}
-
-/** Single source of truth for which viewer modes are selectable. */
-export function canSelectView(state: ViewAvailability, mode: ViewMode): boolean {
-  if (state.demoModeActive) return true;
-  if (mode === 'original') return Boolean(state.originalMesh || state.sphereMode);
-  return Boolean(state.resultMesh);
-}
-
-function legalViewMode(state: ViewAvailability, desired: ViewMode): ViewMode {
-  return canSelectView(state, desired) ? desired : 'original';
-}
-
-/** A completed run parked while multiview borrows the viewport. Never persisted. */
-interface SuspendedResult {
-  resultMesh: MarchingCubesResult | null;
-  resultSnapshot: GenerationSnapshot | null;
-  validation: ValidationResult | null;
-  viewMode: ViewMode;
+/** Every view works on whatever the stage shows, so they only need a part. */
+export function canSelectView(state: { originalMesh: TriangleMesh | null; sphereMode: boolean }): boolean {
+  return Boolean(state.originalMesh || state.sphereMode);
 }
 
 export const useStore = create<AppState>((set, get) => ({
@@ -623,7 +604,6 @@ export const useStore = create<AppState>((set, get) => ({
   selectionStrokeStart: null,
   params: persisted?.params ? { ...DEFAULT_PARAMS, ...persisted.params } : { ...DEFAULT_PARAMS },
   generationSeed: persisted?.generationSeed ?? DEFAULT_GENERATION_SEED,
-  demoParamsByType: {},
   polygonOverrideBackup: null,
   generating: false,
   progress: 0,
@@ -632,28 +612,20 @@ export const useStore = create<AppState>((set, get) => ({
   resultMesh: null,
   resultSnapshot: null,
   importNotice: null,
-  demoQueue: IDLE_DEMO_QUEUE,
   validationProgress: null,
   showThinFeatures: false,
   pinnedRun: null,
   showPinnedRun: false,
   validation: null,
-  // A persisted result view has no result to show after a reload.
-  viewMode: legalViewMode(
-    { demoModeActive: false, originalMesh: null, sphereMode: persisted?.sphereMode ?? false, resultMesh: null },
-    persisted?.viewMode ?? 'original',
-  ),
-  clipPlane: persisted?.clipPlane ?? { axis: 'z', position: 0.5, flipped: false },
+  viewMode: persisted?.viewMode ?? 'cross_section',
+  clipPlane: persisted?.clipPlane ?? defaultClipPlane(null),
   viewerBackground: persisted?.viewerBackground ?? DEFAULT_VIEWER_BACKGROUND,
-  showBuildPlateGrid: persisted?.showBuildPlateGrid ?? true,
+  showBuildPlateGrid: persisted?.showBuildPlateGrid ?? false,
   viewportResetSignal: 0,
   cameraViewRequest: { view: null, signal: 0 },
   viewerCameraState: null,
-  demoModeActive: false,
-  demoSuspended: null,
-  demoRunId: 0,
+  comparing: false,
   logs: [],
-  workflowStep: 'model',
   // IndexedDB is asynchronous, so the UI waits for saved preferences before rendering.
   persistenceHydrated: false,
   sessionRestored: Boolean(persisted),
@@ -681,19 +653,16 @@ export const useStore = create<AppState>((set, get) => ({
     resultSnapshot: null,
     validation: null,
     generationError: null,
-    viewMode: 'original',
+    clipPlane: defaultClipPlane(info ? boundingBoxSize(info.boundingBox) : null),
     keepOutTris: new Set(),
     keepInTris: new Set(),
     selectionUndo: [],
     selectionRedo: [],
     selectionStrokeStart: null,
-    demoParamsByType: {},
     viewerCameraState: null,
-    demoModeActive: false,
-    demoSuspended: null,
+    comparing: false,
     pinnedRun: null,
     showPinnedRun: false,
-    demoQueue: IDLE_DEMO_QUEUE,
   })),
 
   setMeshRepaired: (repaired) => set((s) => ({
@@ -714,16 +683,14 @@ export const useStore = create<AppState>((set, get) => ({
     resultSnapshot: null,
     validation: null,
     generationError: null,
-    viewMode: 'original',
+    clipPlane: defaultClipPlane(modelExtents(null, shape, 25)?.size ?? null),
     keepOutTris: new Set(),
     keepInTris: new Set(),
     selectionUndo: [],
     selectionRedo: [],
     selectionStrokeStart: null,
-    demoParamsByType: {},
     viewerCameraState: null,
-    demoModeActive: false,
-    demoSuspended: null,
+    comparing: false,
     pinnedRun: null,
     showPinnedRun: false,
     // The user's parameters survive a model change; only the model is replaced.
@@ -742,16 +709,14 @@ export const useStore = create<AppState>((set, get) => ({
     resultSnapshot: null,
     validation: null,
     generationError: null,
-    viewMode: 'original',
+    clipPlane: defaultClipPlane(null),
     keepOutTris: new Set(),
     keepInTris: new Set(),
     selectionUndo: [],
     selectionRedo: [],
     selectionStrokeStart: null,
-    demoParamsByType: {},
     viewerCameraState: null,
-    demoModeActive: false,
-    demoSuspended: null,
+    comparing: false,
     params: {
       ...DEFAULT_PARAMS,
       toleranceMm: 0.2,
@@ -763,7 +728,8 @@ export const useStore = create<AppState>((set, get) => ({
     },
   }),
 
-  setSelectionMode: (mode) => set({ selectionMode: mode }),
+  // Marking works on the part itself, which the comparison does not show.
+  setSelectionMode: (mode) => set(mode === 'none' ? { selectionMode: mode } : { selectionMode: mode, comparing: false }),
 
   scaleOriginalMesh: (factor) => set((s) => {
     if (!s.originalMesh || !Number.isFinite(factor) || factor <= 0 || factor === 1) return {};
@@ -778,9 +744,10 @@ export const useStore = create<AppState>((set, get) => ({
       resultMesh: null,
       resultSnapshot: null,
       validation: null,
-      viewMode: legalViewMode({ ...s, resultMesh: null }, s.viewMode),
       viewerCameraState: null,
-      demoSuspended: null,
+      // A run of the part at its old size cannot be shown on, or measured against, this one.
+      pinnedRun: null,
+      showPinnedRun: false,
     };
   }),
 
@@ -796,8 +763,6 @@ export const useStore = create<AppState>((set, get) => ({
       resultMesh: null,
       resultSnapshot: null,
       validation: null,
-      viewMode: legalViewMode({ ...s, resultMesh: null }, s.viewMode),
-      demoSuspended: null,
     });
     return { before: s.meshInfo.boundaryEdges, after: info.boundaryEdges };
   },
@@ -873,13 +838,6 @@ export const useStore = create<AppState>((set, get) => ({
     return { keepInTris: next, keepOutTris: keepOut, ...pushSelectionHistory(s) };
   }),
 
-  selectAllKeepOut: () => set((s) => {
-    if (!s.originalMesh) return {};
-    const all = new Set<number>();
-    for (let i = 0; i < s.originalMesh.triCount; i++) all.add(i);
-    return { keepOutTris: all, keepInTris: new Set<number>(), ...pushSelectionHistory(s) };
-  }),
-
   markFaces: (triIndices, region) => set((s) => {
     const triCount = s.originalMesh?.triCount ?? 0;
     const target = new Set(region === 'keep_out' ? s.keepOutTris : s.keepInTris);
@@ -928,20 +886,10 @@ export const useStore = create<AppState>((set, get) => ({
     return () => set({ selectionUndo, selectionRedo });
   },
 
-  // In multiview an edit applies to every tile, so the comparison stays like-for-like.
   updateParams: (partial) => set((s) => {
-    const nextParams = { ...s.params, ...partial };
     const keys = Object.keys(partial) as (keyof LatticeParams)[];
     if (keys.every((key) => paramValuesEqual(s.params[key], partial[key]))) return {};
-    const history = pushSelectionHistory(s, `params:${keys.join(',')}`);
-    if (!s.demoModeActive) return { params: nextParams, ...history };
-    const shared: DemoParamsByType = {};
-    for (const type of ALL_LATTICE_TYPES) {
-      const existing = s.demoParamsByType[type] ?? defaultParamsForType(type);
-      shared[type] = { ...existing, ...partial, latticeType: type };
-    }
-    shared[nextParams.latticeType] = nextParams;
-    return { params: nextParams, demoParamsByType: shared, ...history };
+    return { params: { ...s.params, ...partial }, ...pushSelectionHistory(s, `params:${keys.join(',')}`) };
   }),
 
   // The seed is a generation input, so the current result simply becomes out of
@@ -952,76 +900,24 @@ export const useStore = create<AppState>((set, get) => ({
     ...pushSelectionHistory(state),
   })),
 
-  setProcessPreset: (preset) => set((s) => {
-    const nextParams = { ...s.params, processPreset: preset, ...PROCESS_DEFAULTS[preset] };
-    const history = pushSelectionHistory(s);
-    if (!s.demoModeActive) return { params: nextParams, ...history };
-    return {
-      params: nextParams,
-      ...history,
-      demoParamsByType: {
-        ...s.demoParamsByType,
-        [nextParams.latticeType]: nextParams,
-      },
-    };
-  }),
+  setProcessPreset: (preset) => set((s) => ({
+    params: { ...s.params, processPreset: preset, ...PROCESS_DEFAULTS[preset] },
+    ...pushSelectionHistory(s),
+  })),
 
-  setLatticeType: (type) => set((s) => {
-    if (type === s.params.latticeType) return {};
-    const history = pushSelectionHistory(s);
-    if (s.demoModeActive) {
-      const currentType = s.params.latticeType;
-      const nextMap: DemoParamsByType = {
-        ...s.demoParamsByType,
-        [currentType]: { ...s.params, latticeType: currentType },
-      };
-      const nextParams = nextMap[type] ? { ...nextMap[type]!, latticeType: type } : defaultParamsForType(type);
-      nextMap[type] = nextParams;
-      return {
-        params: nextParams,
-        demoParamsByType: nextMap,
-        ...history,
-      };
-    }
-    const wasPolygon = isPolygonSurfaceType(s.params.latticeType);
-    const willBePolygon = isPolygonSurfaceType(type);
-    // Hexagon <-> Triangle share the surface-mode defaults; keep the user's values.
-    if (willBePolygon && wasPolygon) return { params: { ...s.params, latticeType: type }, ...history };
-    if (willBePolygon && !wasPolygon) {
-      const backup = {} as PolygonOverrideBackup;
-      for (const key of POLYGON_OVERRIDE_KEYS) (backup as Record<string, unknown>)[key] = s.params[key];
-      return { params: paramsForType(s.params, type), polygonOverrideBackup: backup, ...history };
-    }
-    if (!willBePolygon && wasPolygon && s.polygonOverrideBackup) {
-      // Restore what the polygon defaults overwrote, unless the user changed it since.
-      const polygonDefaults = paramsForType(DEFAULT_PARAMS, s.params.latticeType);
-      const restored: Partial<LatticeParams> = {};
-      for (const key of POLYGON_OVERRIDE_KEYS) {
-        if (s.params[key] === polygonDefaults[key]) (restored as Record<string, unknown>)[key] = s.polygonOverrideBackup[key];
-      }
-      return { params: { ...s.params, ...restored, latticeType: type }, polygonOverrideBackup: null, ...history };
-    }
-    return { params: paramsForType(s.params, type), ...history };
-  }),
+  setLatticeType: (type) => set((s) => (
+    type === s.params.latticeType ? {} : { ...switchLatticeType(s, type), ...pushSelectionHistory(s) }
+  )),
 
-  setVariant: (variant) => set((s) => {
-    const nextParams = {
+  setVariant: (variant) => set((s) => ({
+    params: {
       ...s.params,
       variant,
       surfaceOnly: variant === 'implicit_conformal' ? true : s.params.surfaceOnly,
       noShell: variant === 'implicit_conformal' ? false : s.params.noShell,
-    };
-    const history = pushSelectionHistory(s);
-    if (!s.demoModeActive) return { params: nextParams, ...history };
-    return {
-      params: nextParams,
-      ...history,
-      demoParamsByType: {
-        ...s.demoParamsByType,
-        [nextParams.latticeType]: nextParams,
-      },
-    };
-  }),
+    },
+    ...pushSelectionHistory(s),
+  })),
 
   setGenerating: (generating) => set({ generating }),
 
@@ -1029,25 +925,11 @@ export const useStore = create<AppState>((set, get) => ({
 
   setGenerationError: (message) => set({ generationError: message }),
 
-  setResultMesh: (result, snapshot = null) => set((s) => {
-    if (!result) {
-      return {
-        resultMesh: null,
-        resultSnapshot: null,
-        validation: null,
-        viewMode: legalViewMode({ ...s, resultMesh: null }, s.viewMode),
-      };
-    }
-    // Preserve current view if it works with a result mesh; otherwise switch to lattice
-    const resultViews: ViewMode[] = ['lattice', 'cross_section', 'xray'];
-    const keepView = resultViews.includes(s.viewMode);
-    // A new mesh has no verdict yet; the previous verdict belonged to the previous mesh.
-    return {
-      resultMesh: result,
-      resultSnapshot: snapshot,
-      validation: null,
-      viewMode: keepView ? s.viewMode : 'xray',
-    };
+  // A new mesh has no verdict yet; the previous verdict belonged to the previous mesh.
+  setResultMesh: (result, snapshot = null) => set({
+    resultMesh: result,
+    resultSnapshot: result ? snapshot : null,
+    validation: null,
   }),
 
   setValidation: (validation) => set({ validation, validationProgress: null }),
@@ -1068,13 +950,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   setShowPinnedRun: (show) => set((s) => ({ showPinnedRun: show && s.pinnedRun !== null })),
 
-  setDemoQueue: (queue) => set((s) => (
-    s.demoQueue.done === queue.done && s.demoQueue.running === queue.running && s.demoQueue.total === queue.total
-      ? {}
-      : { demoQueue: queue }
-  )),
-
-  setViewMode: (mode) => set((s) => (canSelectView(s, mode) ? { viewMode: mode } : {})),
+  setViewMode: (mode) => set({ viewMode: mode }),
 
   setClipPlane: (partial) => set((s) => ({ clipPlane: { ...s.clipPlane, ...partial } })),
 
@@ -1091,54 +967,9 @@ export const useStore = create<AppState>((set, get) => ({
     cameraViewRequest: { view, signal: s.cameraViewRequest.signal + 1 },
   })),
 
-  setWorkflowStep: (step) => set({ workflowStep: step }),
-
   setViewerCameraState: (cameraState) => set({ viewerCameraState: cameraState }),
 
-  setDemoModeActive: (active) => set((s) => {
-    if (active) return { demoModeActive: true };
-    // A run that finished while multiview was open outranks the parked one.
-    const restored = s.resultMesh
-      ? { resultMesh: s.resultMesh, resultSnapshot: s.resultSnapshot, validation: s.validation, viewMode: s.viewMode }
-      : (s.demoSuspended ?? { resultMesh: null, resultSnapshot: null, validation: null, viewMode: 'original' as ViewMode });
-    return {
-      demoModeActive: false,
-      demoSuspended: null,
-      demoQueue: IDLE_DEMO_QUEUE,
-      resultMesh: restored.resultMesh,
-      resultSnapshot: restored.resultSnapshot,
-      validation: restored.validation,
-      viewMode: legalViewMode(
-        { ...s, demoModeActive: false, resultMesh: restored.resultMesh },
-        restored.viewMode,
-      ),
-    };
-  }),
-
-  startDemoRun: () => set((s) => {
-    const currentType = s.params.latticeType;
-    const mapWithCurrent = {
-      ...s.demoParamsByType,
-      [currentType]: { ...s.params, latticeType: currentType },
-    };
-    const nextMap = seedDemoParamsMap(mapWithCurrent);
-    const activeParams = nextMap[currentType] ?? s.params;
-    return {
-      demoModeActive: true,
-      demoRunId: s.demoRunId + 1,
-      // Park the finished run rather than destroying it; multiview only borrows the viewport.
-      demoSuspended: s.demoModeActive
-        ? s.demoSuspended
-        : { resultMesh: s.resultMesh, resultSnapshot: s.resultSnapshot, validation: s.validation, viewMode: s.viewMode },
-      resultMesh: null,
-      resultSnapshot: null,
-      validation: null,
-      // A cut view is the only one in which twelve shells look different.
-      viewMode: 'cross_section',
-      params: activeParams,
-      demoParamsByType: nextMap,
-    };
-  }),
+  setComparing: (comparing) => set({ comparing }),
 
   addLog: (message, level = 'info') => set((s) => ({
     logs: [...s.logs.slice(-LOG_HISTORY_LIMIT), { time: Date.now(), message, level }],
@@ -1146,20 +977,11 @@ export const useStore = create<AppState>((set, get) => ({
 
   // Imported parameters are just parameter edits: the current result stays and
   // reads as out of date until the next run.
-  importParams: (imported) => set((s) => {
-    const nextParams = { ...s.params, ...imported };
-    const history = pushSelectionHistory(s);
-    if (!s.demoModeActive) return { modelIntakeEpoch: s.modelIntakeEpoch + 1, params: nextParams, ...history };
-    return {
-      modelIntakeEpoch: s.modelIntakeEpoch + 1,
-      params: nextParams,
-      ...history,
-      demoParamsByType: {
-        ...s.demoParamsByType,
-        [nextParams.latticeType]: nextParams,
-      },
-    };
-  }),
+  importParams: (imported) => set((s) => ({
+    modelIntakeEpoch: s.modelIntakeEpoch + 1,
+    params: { ...s.params, ...imported },
+    ...pushSelectionHistory(s),
+  })),
 
   restoreProject: (project) => set({
     modelIntakeEpoch: get().modelIntakeEpoch + 1,
@@ -1178,7 +1000,6 @@ export const useStore = create<AppState>((set, get) => ({
     selectionStrokeStart: null,
     params: { ...project.params },
     generationSeed: normalizeGenerationSeed(project.generationSeed),
-    demoParamsByType: {},
     polygonOverrideBackup: null,
     generating: false,
     progress: 0,
@@ -1187,19 +1008,17 @@ export const useStore = create<AppState>((set, get) => ({
     resultMesh: null,
     resultSnapshot: null,
     importNotice: null,
-    demoQueue: IDLE_DEMO_QUEUE,
     validationProgress: null,
     showThinFeatures: false,
     pinnedRun: null,
     showPinnedRun: false,
     validation: null,
-    viewMode: 'original',
-    clipPlane: project.clipPlane ?? { axis: 'z', position: 0.5, flipped: false },
-    viewerBackground: normalizeViewerBackground(project.viewerBackground),
+    viewMode: 'cross_section',
+    clipPlane: project.clipPlane
+      ?? defaultClipPlane(modelExtents(project.meshInfo, project.sampleShape, project.sphereRadius)?.size ?? null),
+    viewerBackground: backgroundFromBefore(project.viewerBackground),
     viewerCameraState: null,
-    demoModeActive: false,
-    demoSuspended: null,
-    demoRunId: 0,
+    comparing: false,
   }),
 
   clearLogs: () => set({ logs: [] }),
@@ -1220,7 +1039,6 @@ export const useStore = create<AppState>((set, get) => ({
       resultMesh: null,
       resultSnapshot: null,
       importNotice: null,
-      demoQueue: IDLE_DEMO_QUEUE,
       validationProgress: null,
       showThinFeatures: false,
       pinnedRun: null,
@@ -1234,22 +1052,18 @@ export const useStore = create<AppState>((set, get) => ({
       selectionStrokeStart: null,
       params: { ...DEFAULT_PARAMS },
       generationSeed: DEFAULT_GENERATION_SEED,
-      demoParamsByType: {},
-    polygonOverrideBackup: null,
+      polygonOverrideBackup: null,
       generating: false,
       progress: 0,
       progressMessage: '',
       generationError: null,
-      viewMode: 'original',
-      clipPlane: { axis: 'z', position: 0.5, flipped: false },
+      viewMode: 'cross_section',
+      clipPlane: defaultClipPlane(null),
       viewerBackground: DEFAULT_VIEWER_BACKGROUND,
       viewportResetSignal: 0,
       viewerCameraState: null,
       logs: [],
-      workflowStep: 'model',
-      demoModeActive: false,
-      demoSuspended: null,
-      demoRunId: 0,
+      comparing: false,
     });
   },
 }));
@@ -1271,7 +1085,7 @@ function persistedSubset(state: AppState): PersistedState {
 
 export function buildPersistedAppState(state: AppState): PersistedAppState {
   return {
-    version: 3,
+    version: PERSISTENCE_VERSION,
     savedAt: Date.now(),
     ...persistedSubset(state),
     viewerCameraState: state.viewerCameraState,
@@ -1297,7 +1111,6 @@ export function hydrateFromSnapshot(snapshot: Partial<PersistedAppState>): Parti
     selectionStrokeStart: null,
     params: persistedState.params,
     generationSeed: persistedState.generationSeed,
-    demoParamsByType: {},
     polygonOverrideBackup: null,
     generating: false,
     progress: 0,
@@ -1306,24 +1119,17 @@ export function hydrateFromSnapshot(snapshot: Partial<PersistedAppState>): Parti
     resultMesh: null,
     resultSnapshot: null,
     importNotice: null,
-    demoQueue: IDLE_DEMO_QUEUE,
     validationProgress: null,
     showThinFeatures: false,
     pinnedRun: null,
     showPinnedRun: false,
     validation: null,
-    // Nothing generated survives a reload, so a result view would show an empty canvas.
-    viewMode: legalViewMode(
-      { demoModeActive: false, originalMesh: null, sphereMode: persistedState.sphereMode, resultMesh: null },
-      persistedState.viewMode,
-    ),
+    viewMode: persistedState.viewMode,
     clipPlane: persistedState.clipPlane,
     viewerBackground: persistedState.viewerBackground,
     showBuildPlateGrid: persistedState.showBuildPlateGrid,
-    viewerCameraState: normalizeViewerCameraState(snapshot.viewerCameraState),
-    demoModeActive: false,
-    demoSuspended: null,
-    demoRunId: 0,
+    viewerCameraState: isCurrentLayout(snapshot) ? normalizeViewerCameraState(snapshot.viewerCameraState) : null,
+    comparing: false,
     logs: [],
     sessionRestored: true,
   };

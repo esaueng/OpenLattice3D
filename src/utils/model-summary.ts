@@ -78,13 +78,6 @@ export function effectiveCellSizes(
   };
 }
 
-/** How many lattice cells fit across the shortest side of the model. */
-export function cellsAcrossShortestSide(size: [number, number, number], cellSize: number): number {
-  const shortest = Math.min(...size);
-  if (!(cellSize > 0) || !(shortest > 0)) return 0;
-  return shortest / cellSize;
-}
-
 /**
  * Unit cells spanning the model's bounding box at a cell size: whole cells per
  * axis, at least one each. An upper-bound estimate of the lattice's cell count

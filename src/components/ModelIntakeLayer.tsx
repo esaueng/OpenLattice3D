@@ -12,11 +12,7 @@ import { UploadIcon } from './icons';
 
 export function ModelIntakeLayer() {
   const intake = useModelImport();
-  const dragging = useFileDrop((file) => {
-    // The Model step shows the import notice and any unit prompt.
-    useStore.getState().setWorkflowStep('model');
-    void intake.importFile(file);
-  });
+  const dragging = useFileDrop((file) => { void intake.importFile(file); });
 
   return (
     <>
@@ -93,8 +89,8 @@ function ReplaceModelPrompt({ onConfirm, onCancel }: { onConfirm: () => void; on
   const pinnedRun = useStore((s) => s.pinnedRun);
   const keepOutTris = useStore((s) => s.keepOutTris);
   const keepInTris = useStore((s) => s.keepInTris);
-  const demoModeActive = useStore((s) => s.demoModeActive);
-  const risk = workLostByReplacingModel({ originalMesh, sphereMode, resultMesh, pinnedRun, keepOutTris, keepInTris, demoModeActive });
+  const comparing = useStore((s) => s.comparing);
+  const risk = workLostByReplacingModel({ originalMesh, sphereMode, resultMesh, pinnedRun, keepOutTris, keepInTris, comparing });
   const keepRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const visible = isPendingCurrent(pending, epoch);
@@ -135,8 +131,8 @@ function ReplaceModelPrompt({ onConfirm, onCancel }: { onConfirm: () => void; on
           : <>This clears the undo history for the current model.</>}
       </p>
       <div className="replace-prompt-actions">
-        <button ref={keepRef} type="button" className="btn" onClick={onCancel}>Keep current model</button>
-        <button type="button" className="btn btn-danger" onClick={onConfirm}>{confirmActionLabel(REPLACE_MODEL_ACTION)}</button>
+        <button ref={keepRef} type="button" className="button" onClick={onCancel}>Keep current model</button>
+        <button type="button" className="button is-danger" onClick={onConfirm}>{confirmActionLabel(REPLACE_MODEL_ACTION)}</button>
       </div>
     </div>
   );

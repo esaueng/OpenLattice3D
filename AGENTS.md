@@ -91,8 +91,14 @@ and the smoke workflow is disabled by default (see
 - `src/hooks/generation-worker-controller.ts` — worker session lifecycle;
   malformed, stale, and post-cancel results are rejected by session id.
   `generation-engine.ts` keeps the generation worker alive between runs.
-- `src/components/` — React panels and the Three.js viewer only; keep
-  computational geometry out of components.
+- `src/hooks/live-drafts.ts` — coarse drafts of the current settings while they
+  change, on the same generation worker (`draft-runner.ts`, `draft-plan.ts`);
+  `useCompareTiles.ts` does the same for the twelve comparison tiles. Drafts are
+  never exported, validated or saved. A new parameter that does not change the
+  shape must be listed in `src/store/shape-key.ts`, or drafts rerun for nothing.
+- `src/components/` — `stage/` (around the part), `viewer/` (Three.js, the part
+  itself) and `panel/` (settings) only; keep computational geometry out of
+  components.
 - `src/store/useStore.ts` — Zustand global state; browser persistence is
   limited to parameters and viewer preferences.
 - `worker/index.ts` — tiny production Worker serving `/health` and `/healthz`

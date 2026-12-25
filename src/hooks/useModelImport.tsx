@@ -213,17 +213,6 @@ export function useModelImport() {
     store.addLog('Project reset to defaults');
   }, [store]);
 
-  const toggleDemoGrid = useCallback((enabled: boolean) => {
-    if (store.generating) return;
-    if (enabled) {
-      store.startDemoRun();
-      store.addLog('Started multiview: 12 separate lattice viewers');
-    } else {
-      store.setDemoModeActive(false);
-      store.addLog('Multiview hidden');
-    }
-  }, [store]);
-
   const applyScale = useCallback((factor: number, label: string) => {
     store.scaleOriginalMesh(factor);
     const info = useStore.getState().meshInfo;
@@ -269,6 +258,5 @@ export function useModelImport() {
     applyScale,
     closeHoles: handleCloseHoles,
     reseed: handleReseed,
-    toggleDemoGrid,
   };
 }

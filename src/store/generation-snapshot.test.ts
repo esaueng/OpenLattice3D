@@ -65,11 +65,11 @@ describe('generation snapshot', () => {
     const snapshot = buildGenerationSnapshot(inputs());
     const enabled = { ...DEFAULT_PARAMS, gradientEnabled: true };
     expect(isSnapshotStale(snapshot, inputs({ params: enabled }))).toBe(true);
-    expect(describeSnapshotChanges(snapshot, inputs({ params: enabled }))).toEqual(['graded density']);
+    expect(describeSnapshotChanges(snapshot, inputs({ params: enabled }))).toEqual(['gradient']);
     const graded = buildGenerationSnapshot(inputs({ params: enabled }));
     const stronger = { ...enabled, gradientStrength: 0.9 };
     expect(isSnapshotStale(graded, inputs({ params: stronger }))).toBe(true);
-    expect(describeSnapshotChanges(graded, inputs({ params: stronger }))).toEqual(['graded density strength']);
+    expect(describeSnapshotChanges(graded, inputs({ params: stronger }))).toEqual(['gradient']);
   });
 
   it('reports repainted faces even when the counts match', () => {

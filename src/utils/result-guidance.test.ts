@@ -6,7 +6,7 @@ import {
   checkSuggestion,
   codedWarnings,
   inferWarningCode,
-  ESCAPE_HOLES_ACTION,
+  escapeHolesAction,
   resultNotes,
   suggestedResolution,
   type GuidanceContext,
@@ -41,16 +41,21 @@ describe('result notes', () => {
     const v = validation({ disconnected: { passed: true, fragmentCount: 1, voidCount: 1, sliverCount: 0 }, warnings: [TRAPPED] });
     expect(actionableWarningCount(v)).toBe(1);
     expect(resultNotes(v, context())).toEqual([
-      { kind: 'trapped-voids', code: 'trapped-voids', message: TRAPPED, actionable: true, action: ESCAPE_HOLES_ACTION },
+      { kind: 'trapped-voids', code: 'trapped-voids', message: TRAPPED, actionable: true, action: escapeHolesAction() },
     ]);
-    expect(ESCAPE_HOLES_ACTION).toMatchObject({ step: 'shell', controlId: 'escape-holes' });
-    expect(ESCAPE_HOLES_ACTION.params).toBeUndefined();
+    expect(escapeHolesAction()).toEqual({ label: 'Add escape holes', controlId: 'escape-holes', params: { escapeHoles: true } });
   });
 
   it('points at the existing holes when voids survive them', () => {
     const message = '2 enclosed void networks not reached by the escape holes: trapped powder/resin likely';
     const v = validation({ warnings: [message], warningDetails: [{ code: 'trapped-voids', message }] });
-    expect(resultNotes(v, context({ escapeHoles: true }))[0].action).toEqual({ ...ESCAPE_HOLES_ACTION, label: 'Adjust escape holes' });
+    expect(resultNotes(v, context({ escapeHoles: true }))[0].action).toEqual({ label: 'Adjust escape holes', controlId: 'escape-hole-diameter' });
+  });
+
+  it('offers no escape holes where there is no closed skin to put them in', () => {
+    expect(escapeHolesAction({ ...DEFAULT_PARAMS })?.label).toBe('Add escape holes');
+    expect(escapeHolesAction({ ...DEFAULT_PARAMS, noShell: true })).toBeUndefined();
+    expect(escapeHolesAction({ ...DEFAULT_PARAMS, surfaceOnly: true })).toBeUndefined();
   });
 
   it('counts rounded edges as actionable and offers a finer grid', () => {
@@ -58,7 +63,7 @@ describe('result notes', () => {
     const v = validation({ warnings: [message], warningDetails: [{ code: 'rounded-edges', message }] });
     expect(actionableWarningCount(v)).toBe(1);
     expect(resultNotes(v, context({ exportResolution: 1 }))[0]).toMatchObject({
-      kind: 'rounded-edges', actionable: true, action: { step: 'generate', controlId: 'export-resolution' },
+      kind: 'rounded-edges', actionable: true, action: { label: 'Set detail to 0.48 mm', controlId: 'export-resolution' },
     });
   });
 
@@ -76,10 +81,10 @@ describe('result notes', () => {
   });
 
   it('offers a resolution that can apply a skipped thin-feature filter', () => {
-    const message = 'Cannot remove features under 0.8mm at this grid: samples are 0.60mm apart. Raise export resolution to about 145 or increase the threshold.';
+    const message = 'Cannot remove features under 0.8 mm at 0.60 mm detail. It takes 0.4 mm detail or finer.';
     const [note] = resultNotes(validation({ warnings: [message] }), context({ exportResolution: 3, thinSectionFilter: 0.8 }));
     expect(note).toMatchObject({ kind: 'thin-filter-skipped', actionable: true });
-    expect(note.action).toMatchObject({ step: 'generate', params: { exportResolution: 4 } });
+    expect(note.action).toMatchObject({ label: 'Set detail to 0.48 mm', params: { exportResolution: 4 } });
   });
 
   it('treats unknown warnings as worth a look', () => {
@@ -99,7 +104,7 @@ describe('warning classification by code', () => {
     });
     expect(actionableWarningCount(v)).toBe(1);
     expect(resultNotes(v, context())).toEqual([
-      { kind: 'trapped-voids', code: 'trapped-voids', message: 'Powder cannot drain from 2 sealed pockets', actionable: true, action: ESCAPE_HOLES_ACTION },
+      { kind: 'trapped-voids', code: 'trapped-voids', message: 'Powder cannot drain from 2 sealed pockets', actionable: true, action: escapeHolesAction() },
       { kind: 'sliver', code: 'zero-volume-slivers', message: 'Tiny trapped slivers, negligible', actionable: false, action: undefined },
     ]);
   });
@@ -168,44 +173,44 @@ describe('check suggestions', () => {
     }
   });
 
-  it('sends loose bodies at low resolution to Generate with a raised resolution', () => {
+  it('offers finer detail for loose pieces at coarse detail', () => {
     const v = validation({ passed: false, disconnected: { passed: false, fragmentCount: 468, voidCount: 0, sliverCount: 0 } });
     const suggestion = checkSuggestion('connectivity', v, context({ exportResolution: 1 }));
-    expect(suggestion?.text).toMatch(/Raise the resolution/);
+    expect(suggestion?.text).toMatch(/Use finer detail/);
     expect(suggestion?.action).toEqual({
-      label: 'Raise resolution to 4', step: 'generate', controlId: 'export-resolution', params: { exportResolution: 4 },
+      label: 'Set detail to 0.48 mm', controlId: 'export-resolution', params: { exportResolution: 4 },
     });
   });
 
-  it('only navigates when the current settings already have the higher resolution', () => {
+  it('only shows the control when the current settings are already fine enough', () => {
     const v = validation({ passed: false, manifold: { passed: false, details: '12 non-manifold edges' } });
     const suggestion = checkSuggestion('manifold', v, context({ exportResolution: 1 }, { exportResolution: 6 }));
-    expect(suggestion?.action).toEqual({ label: 'Go to Generate', step: 'generate', controlId: 'export-resolution' });
+    expect(suggestion?.action).toEqual({ label: 'Show detail', controlId: 'export-resolution' });
   });
 
-  it('suggests thickening at the finest resolution', () => {
+  it('suggests thickening at the finest detail', () => {
     const v = validation({ passed: false, disconnected: { passed: false, fragmentCount: 3, voidCount: 0, sliverCount: 0 } });
     expect(checkSuggestion('connectivity', v, context({ exportResolution: 10 }))?.action)
-      .toMatchObject({ step: 'lattice', controlId: 'wall-thickness' });
+      .toEqual({ label: 'Thicken walls', controlId: 'wall-thickness' });
     expect(checkSuggestion('connectivity', v, context({ exportResolution: 10, latticeType: 'bcc' }))?.action)
-      .toMatchObject({ step: 'lattice', controlId: 'strut-diameter' });
+      .toEqual({ label: 'Thicken struts', controlId: 'strut-diameter' });
     const deviation = validation({ passed: false, outerDeviation: { passed: false, maxDeviation: 0.5, tolerance: 0.2, sampled: 900 } });
     expect(checkSuggestion('outerDeviation', deviation, context({ exportResolution: 10 }))?.action)
-      .toMatchObject({ step: 'generate', controlId: 'tolerance' });
+      .toEqual({ label: 'Adjust tolerance', controlId: 'tolerance' });
   });
 
-  it('points thin walls at the wall control and a thin shell at the shell control', () => {
+  it('points thin walls at the wall control and a thin skin at the skin control', () => {
     const thin = validation({ passed: false, minThickness: { passed: false, minMeasured: 0.5, required: 0.8, absoluteMin: 0.4, sampled: 200 } });
     const walls = checkSuggestion('minThickness', thin, context({ wallThickness: 0.6 }));
     expect(walls?.text).toMatch(/Wall thickness is 0.6 mm, under the 0.8 mm minimum/);
-    expect(walls?.action).toMatchObject({ label: 'Thicken walls', step: 'lattice', controlId: 'wall-thickness' });
+    expect(walls?.action).toEqual({ label: 'Thicken walls', controlId: 'wall-thickness' });
     const shell = checkSuggestion('minThickness', thin, context({ shellThickness: 0.5 }));
-    expect(shell?.action).toMatchObject({ step: 'shell', controlId: 'shell-thickness' });
+    expect(shell?.action).toEqual({ label: 'Thicken skin', controlId: 'shell-thickness' });
   });
 
   it('says when the surface falls short rather than outside', () => {
     const short = validation({ passed: false, outerDeviation: { passed: false, maxDeviation: 0, maxShortfall: 0.33, maxEdgeShortfall: 0.5, tolerance: 0.2, sampled: 900 } });
-    expect(checkSuggestion('outerDeviation', short, context({ exportResolution: 1 }))?.text).toMatch(/up to 0\.33 mm short of the model\. Raise/);
+    expect(checkSuggestion('outerDeviation', short, context({ exportResolution: 1 }))?.text).toMatch(/up to 0\.33 mm short of the model\. Use finer detail/);
     expect(checkSuggestion('outerDeviation', short, context({ exportResolution: 10 }))?.action).toMatchObject({ controlId: 'tolerance' });
   });
 

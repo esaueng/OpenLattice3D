@@ -45,7 +45,7 @@ export interface Preflight {
   estimatedSeconds: number;
   /** Approximate peak across the generator, viewer and validation (docs/performance/large-parts.md). */
   estimatedMemoryMb: number;
-  /** The path generation will take, and the highest resolution level it accepts. */
+  /** The path generation will take, and the finest level it accepts. */
   path: GenerationPath;
   maxResolutionLevel: number;
   warnings: PreflightWarning[];
@@ -85,9 +85,22 @@ export function minimumResolutionForFeature(params: LatticeParams, extents: Mode
   return minimumResolutionForVoxel(sampledSpanMm(params, extents), resolvedFeature(params).sizeMm / 2);
 }
 
-function raiseResolutionFix(level: number | null, current: number): PreflightFix | undefined {
-  if (level === null || level <= current) return undefined;
-  return { label: `Raise resolution to ${level}`, params: { exportResolution: level } };
+/** Size of one sampling step at a resolution level: what the Detail slider shows. */
+export function detailMm(level: number, params: Pick<LatticeParams, 'cellSize'>, extents: ModelExtents | null): number {
+  return sampledSpanMm(params, extents) / gridForResolution(level);
+}
+
+/** "0.34 mm"; a third decimal below a tenth. */
+export function formatDetail(mm: number): string {
+  return `${mm.toFixed(mm < 0.1 ? 3 : 2)} mm`;
+}
+
+function detailFix(level: number, spanMm: number): PreflightFix {
+  return { label: `Set detail to ${formatDetail(spanMm / gridForResolution(level))}`, params: { exportResolution: level } };
+}
+
+function finerDetailFix(level: number | null, current: number, spanMm: number): PreflightFix | undefined {
+  return level === null || level <= current ? undefined : detailFix(level, spanMm);
 }
 
 export function buildPreflight(
@@ -111,14 +124,14 @@ export function buildPreflight(
     warnings.push({
       level: 'block',
       message: singleFieldReason
-        ? `Resolution ${params.exportResolution} (${grid}³) is above the ${gridForResolution(maxLevel)}³ limit because ${singleFieldReason}. Levels above ${maxLevel} need tiled generation.`
-        : `Resolution ${params.exportResolution} (${grid}³) is above the ${gridForResolution(maxLevel)}³ limit: its mesh would likely exceed the ${MAX_MESH_TRIANGLES.toLocaleString('en-US')} triangle memory budget.`,
-      fix: { label: `Lower resolution to ${maxLevel}`, params: { exportResolution: maxLevel } },
+        ? `${formatDetail(voxelMm)} detail is finer than one piece allows, and this run cannot be split because ${singleFieldReason}.`
+        : `${formatDetail(voxelMm)} detail would likely exceed the limit of ${MAX_MESH_TRIANGLES.toLocaleString('en-US')} triangles.`,
+      fix: detailFix(maxLevel, maxSpan),
     });
   } else if (grid > MAX_SINGLE_GENERATION_GRID) {
     warnings.push({
       level: 'warn',
-      message: `Large run: the ${grid}³ grid is above the ${MAX_SINGLE_GENERATION_GRID}³ single-worker limit and is generated in tiles. Expect about ${(estimatedTriangles / 1e6).toFixed(1)} M triangles, ~${formatDuration(timings.totalSeconds)} or longer, and roughly ${(estimatedMemoryMb / 1000).toFixed(1)} GB of memory; close other tabs first. The run stops if the mesh exceeds ${MAX_MESH_TRIANGLES.toLocaleString('en-US')} triangles.`,
+      message: `Large run: about ${(estimatedTriangles / 1e6).toFixed(1)} M triangles and roughly ${(estimatedMemoryMb / 1000).toFixed(1)} GB of memory. Close other tabs first. It stops if the mesh exceeds ${MAX_MESH_TRIANGLES.toLocaleString('en-US')} triangles.`,
     });
   }
   if (meshInfo && !meshInfo.isWatertight) {
@@ -141,13 +154,13 @@ export function buildPreflight(
     } else if (shortest / cell < 2) {
       warnings.push({
         level: 'warn',
-        message: `Only ${(shortest / cell).toFixed(1)} cells fit across the shortest side; expect mostly shell.`,
+        message: `Only ${(shortest / cell).toFixed(1)} cells fit across the shortest side; expect mostly skin.`,
       });
     }
     if (!params.noShell && !params.surfaceOnly && params.shellThickness * 2 >= shortest) {
       warnings.push({
         level: 'block',
-        message: `Shell thickness ${params.shellThickness} mm on both sides fills the part's shortest side (${shortest.toFixed(1)} mm); the result will be solid.`,
+        message: `A ${params.shellThickness} mm skin on both sides fills the part's shortest side (${shortest.toFixed(1)} mm); the result will be solid.`,
       });
     }
     if (params.escapeHoles && !params.noShell && !params.surfaceOnly && params.escapeHoleDiameter >= shortest) {
@@ -161,21 +174,21 @@ export function buildPreflight(
   if (feature < voxelMm * 2) {
     warnings.push({
       level: 'warn',
-      message: `${featureLabel} ${feature.toFixed(2)} mm is under two ${voxelMm.toFixed(2)} mm voxels; raise the resolution or thicken it for reliable geometry.`,
-      fix: raiseResolutionFix(minimumResolutionForVoxel(maxSpan, feature / 2), params.exportResolution),
+      message: `${featureLabel} ${feature.toFixed(2)} mm is too thin for ${formatDetail(voxelMm)} detail and may break up.`,
+      fix: finerDetailFix(minimumResolutionForVoxel(maxSpan, feature / 2), params.exportResolution, maxSpan),
     });
   }
   if (params.thinSectionFilter > 0 && params.thinSectionFilter / 2 < voxelMm) {
     warnings.push({
       level: 'warn',
-      message: `Thin-feature removal under ${params.thinSectionFilter} mm cannot be resolved at ${voxelMm.toFixed(2)} mm voxels and will be skipped.`,
-      fix: raiseResolutionFix(minimumResolutionForVoxel(maxSpan, params.thinSectionFilter / 2), params.exportResolution),
+      message: `Removing features under ${params.thinSectionFilter} mm needs finer detail than ${formatDetail(voxelMm)} and will be skipped.`,
+      fix: finerDetailFix(minimumResolutionForVoxel(maxSpan, params.thinSectionFilter / 2), params.exportResolution, maxSpan),
     });
   }
   if (estimatedTriangles > 2_000_000 && grid <= MAX_SINGLE_GENERATION_GRID) {
     warnings.push({
       level: 'warn',
-      message: `About ${(estimatedTriangles / 1e6).toFixed(1)} M triangles; the viewer and exports will be slow.`,
+      message: `About ${(estimatedTriangles / 1e6).toFixed(1)} M triangles. The view and exports will be slow.`,
     });
   }
 
@@ -191,9 +204,10 @@ export function buildPreflight(
   };
 }
 
+/** What the run will cost, in one line. */
 export function formatPreflight(preflight: Preflight): string {
   const tris = preflight.estimatedTriangles >= 1e6
     ? `${(preflight.estimatedTriangles / 1e6).toFixed(1)} M`
     : `${Math.round(preflight.estimatedTriangles / 1e3)} k`;
-  return `${preflight.grid}³ grid · ${preflight.voxelMm.toFixed(2)} mm voxels · ~${tris} triangles · ~${formatDuration(preflight.estimatedSeconds)} · ~${preflight.estimatedMemoryMb} MB`;
+  return `About ${formatDuration(preflight.estimatedSeconds)}, ${tris} triangles, ${preflight.estimatedMemoryMb} MB of memory`;
 }

@@ -7,11 +7,12 @@ A browser-based tool for generating 3D-printable lattice structures inside arbit
 ## Main Features
 
 - Import binary or ASCII STL, 3MF (declared units converted to millimetres, components and build transforms applied), or OBJ meshes, or start from a printable procedural sample shape.
-- Generate twelve TPMS, strut, and stochastic lattice families with adjustable cell size, shell, feature, drainage-hole, and resolution parameters.
+- Generate twelve TPMS, strut, and stochastic lattice families with adjustable cell size, skin, feature, drainage-hole, and detail settings.
+- See the inside as you work: the part is drawn cut open, and a live draft follows every change.
 - Keep work local: generation and validation run in browser Web Workers, and projects can be saved and restored as JSON.
 - Check printable-mesh properties including surface deviation, minimum thickness, manifoldness, watertightness, and connected components.
 - Export validated results as STL, 3MF, or OBJ, with optional tolerance-bounded mesh simplification.
-- Compare all twelve lattice types side by side before selecting one to export.
+- Compare all twelve lattice types side by side on your part, cut open, before choosing one.
 
 ## Requirements
 
@@ -117,119 +118,111 @@ COEP compatibility problems with third-party form resources.
 
 ## How to Use
 
-The workspace walks through numbered steps in the top bar: **Model → Regions → Lattice →
-Shell → Generate → Results** (Regions only appears for imported STL meshes). Each step's
-panel asks one question; **Back** / **Continue** (or `B` / `N`) move between them, and
-less-used settings sit under **More options**. Generate is always available in the top bar.
+The part stands on a stage, cut open so the lattice inside shows. The panel beside it holds
+every setting in one scroll, over the one thing to do next. While you change settings, a live
+draft of the lattice follows within a fraction of a second; **Generate full detail** makes the
+lattice you can check and export. On a phone the panel follows the stage in the page.
 
-### 1. Import a Model
+### 1. Open a part
 
-- **Import a model**: load an STL (binary or ASCII), 3MF, or OBJ file, from the picker or
-  by dropping it onto the page. The model card shows its size, volume, and how many lattice
-  cells fit across the shortest side. 3MF files declare their unit, which is converted to
-  millimetres explicitly. STL and OBJ carry no units, so a part under 5 mm or over 1 m across
-  gets a prompt to keep it as millimetres or convert (from inches, ×10, ×0.1). Open or non-manifold meshes get their face normals recomputed
-  and the card says so plainly; **Close holes** fills the boundary loops so the mesh can be
-  used. Your lattice parameters survive a model change.
-- **Open project**: resume a versioned project with its parameters, embedded source mesh,
-  selection masks, validation results, and viewer state. Legacy parameter-only JSON files
+- **Open a part**: load an STL (binary or ASCII), 3MF, or OBJ file, from the picker or by
+  dropping it onto the page. 3MF files declare their unit, which is converted to millimetres
+  explicitly. STL and OBJ carry no units, so a part under 5 mm or over 1 m across gets a prompt
+  to keep it as millimetres or convert (from inches, ×10, ×0.1). Open or non-manifold meshes get
+  their face normals recomputed and the panel says so plainly; **Close holes** fills the
+  boundary loops so the mesh can be used. Your lattice settings survive a change of part.
+- **Try a sample**: a built-in procedural shape (sphere, cube, cylinder, torus, capsule).
+- **Open a project**: resume a versioned project with its parameters, embedded source mesh,
+  marked faces, validation results, and viewer state. Legacy parameter-only JSON files
   remain supported; malformed or out-of-range values are ignored.
-- **Samples**: pick a built-in procedural shape from the start card or the Model step (sphere, cube, cylinder, torus, capsule)
-  with print-ready defaults. Procedural shapes use analytic SDFs and a tiled multi-worker
-  CPU backend for fast generation.
 
-### 2. Configure Lattice Parameters
+Later, all of these are in the **OpenLattice3D** menu at the top left, with the sample parts,
+undo and redo, camera views, the backdrop, privacy settings and the run log.
 
-- **Lattice Type**: TPMS sheet (Gyroid, Schwarz P/D, Neovius, IWP), strut (BCC, Octet,
-  Diamond, Hexagon, Triangle), or stochastic (Voronoi, Spinodal).
-- **Cell Size**: lattice unit cell dimension (default 8mm).
-- **Shell / No shell / Surface only**: keep an outer shell of given thickness, generate a pure
-  lattice, or confine the lattice to a band near the surface (hollow inside).
-- **Escape Holes**: subtract one or more axis-aligned drainage cylinders from shell-bearing
-  parts, with a live translucent placement preview. Placement is automatic (spread over the
-  part) or **Click on the model**: choose "Place holes", click the part in the Original view,
-  and a hole runs along the build axis through each click; the list under the control removes
-  individual holes.
-- **Wall Thickness / Strut Diameter**: lattice feature size depending on type.
-- **Min Feature Size & Tolerance**: validation targets.
-- **Export Resolution**: marching cubes sampling density (1–10; 11–12 run in tiles only and need roughly 1 GB of memory, see `docs/performance/large-parts.md`).
-- **Remove Features**: applies a morphological opening that removes features
-  below the selected width without uniformly thinning geometry that survives.
-  The run log reports when the export grid cannot resolve the requested width.
+### 2. Look inside
 
-### 3. Compare
+- **Cut open** (`1`), **Whole part** (`2`) and **X-ray** (`3`) choose the view. Drag the handle
+  on the cut, or focus it and use the arrow keys, to move the cut; X, Y, Z and Flip turn it.
+- The numbers below the part are its weight, how much of it is filled, its thinnest wall and
+  its sealed voids. A `≈` marks the weight of a live draft. Weights use a typical density for
+  the chosen process (nylon 1.01, resin 1.15, PLA 1.24 g/cm³) until you set one under
+  **Limits, density, seed**.
+- `H` resets the camera. `Ctrl/Cmd+Z` and `Ctrl/Cmd+Shift+Z` undo and redo marked faces,
+  settings, and seed changes on one history (rapid edits of one field collapse into one step).
 
-In the Lattice step, choose "Compare all 12 on this part" to render every lattice type side-by-side for the
-current model, opening in the cross-section view so the tiles actually differ. Parameters
-are shared across tiles, so an edit re-queues every tile and the comparison stays
-like-for-like. Tiles show "Queued" until their run starts and the status bar reports how
-many of the twelve are done. Click a tile to make that lattice type active.
+### 3. Shape the lattice
+
+- **Lattice**: TPMS sheet (Gyroid, Schwarz P/D, Neovius, IWP), strut (BCC, Octet, Diamond,
+  Hexagon, Triangle), or stochastic (Voronoi, Spinodal), with **Cell size** and **Wall** or
+  **Strut**. Rotation, stretch and a density gradient are under **Adjust**.
+- **Skin**: **Solid** keeps a closed skin of the given thickness, **Open** leaves the lattice
+  bare, and **Band** confines it to a band under the surface (hollow inside).
+- **Escape holes**: drainage cylinders along one axis, placed automatically or by clicking the
+  part; the list under the control removes single holes.
+- **Faces to keep solid** (imported parts): mark faces with a brush or by the direction they
+  point, to keep solid material below them (**Solid**) or a closed skin over them (**Skin**).
+- **Print**: the process, and **Detail**, the size of one sampling step in millimetres. The
+  line below it estimates time, triangles and memory; warnings say when a wall is too thin for
+  the detail, a cell does not fit, or the mesh is open, with a one-click fix where there is one.
+  The finest levels run in tiles only and need roughly 1 GB of memory, see
+  `docs/performance/large-parts.md`.
+- **Limits, density, seed**: the thinnest wall allowed and the surface tolerance the checks
+  measure against, **Remove thin features** (a morphological opening that removes features
+  below the selected width without uniformly thinning what survives), material density, and the
+  seed.
 
 Choosing Hexagon or Triangle switches to a perforated surface band with its own recommended
-values. Strut Diameter is the least material kept between holes; holes that would leave less
-are shrunk or left out. In the other two modes both types fill the part with straight prisms;
-switching back restores what you had unless you changed it in the meantime.
+values. **Wall between holes** is the least material kept between holes; holes that would leave
+less are shrunk or left out. With the other two skins both types fill the part with straight
+prisms; switching back restores what you had unless you changed it in the meantime.
 
-### 4. Generate
+### 4. Compare lattices
 
-The **Estimate** block in the Generate step shows the grid, voxel size, and
-rough triangle, time and memory estimates for the current settings, plus any sanity
-warnings (cell larger than the part, shell filling it, walls thinner than two voxels, open
-mesh). Click **Generate** (top bar or Generate step, or press `G`); a finished run opens the
-Results step. Computation runs in background Web Workers with
-progress, time estimates, and run logs (drawer in the status bar); validation reports its own
-progress once the mesh lands. Hotkeys `1`–`4` switch viewer modes (Original, Solid,
-Cross-Section, X-Ray); `H` resets the viewport. `Ctrl/Cmd+Z` and `Ctrl/Cmd+Shift+Z` undo and
-redo painting, parameter edits, and seed changes on one history (rapid edits of one field
-collapse into a single step). The cross-section position is shown in millimetres along the
-cut axis.
+**Compare lattices** (`4`) shows the part cut open in all twelve lattices, each with its weight,
+fill and sealed voids, at the settings it would have if you chose it. Moving the cut or a
+setting updates every tile. Click a tile to choose that lattice.
 
-**Compare runs**: pin a result under **Compare runs** in the Results step, change settings, generate again, and
-flip the viewer between the pinned and current runs; the panel lists the parameter
-differences. The Min Thickness card can mark the sampled spots that measured thinner than
-the target directly on the model.
+### 5. Generate and check
 
-### 5. Validate
+Press **Generate full detail** (or `G`). The run happens in background Web Workers with
+progress and a time estimate; validation reports its own progress once the lattice lands. The
+verdict stands under the export buttons and leads to the checks:
 
-After generation, the Results step leads with the verdict and four numbers (relative
-density, mass or volume, thinnest feature, triangles), then the checks:
-- **Out of date**: whenever a parameter, the seed, the model, or the painted faces change
-  after a run, the result on screen is kept but marked out of date in the status bar, the
-  validation panel, and the export buttons until you regenerate. Cancelling a run keeps the
-  previous result and its verdict.
-- **Outer Deviation**: how far the result reaches outside the original faces and how far it
+- **Out of date**: whenever a setting, the seed, the part, or the marked faces change after a
+  run, its result is kept but marked out of date until you generate again. Cancelling a run
+  keeps the previous result and its verdict.
+- **Outer surface**: how far the result reaches outside the original faces and how far it
   falls short of them, vs. tolerance. Voxel sampling rounds sharp edges and corners, so those
   are measured separately and reported as a warning when they exceed the tolerance.
-- **Min Thickness**: thinnest feature measured (must exceed min feature size)
-- **Manifold/Watertight**: printability check
-- **Connectivity**: counts separate solid bodies by the volume each closed surface encloses.
-  A shell around a sheet lattice legitimately has one outer skin plus one inner surface per
-  enclosed void network; those are reported as enclosed voids, not as fragments, with a
-  trapped-powder warning for any void that is still enclosed, escape holes or not. Zero-volume slivers are listed as negligible.
+- **Thinnest wall**: must meet the thinnest wall allowed. **Show thin spots** marks the sampled
+  spots that measured thinner directly on the part.
+- **Closed surface**: manifold and watertight.
+- **In one piece**: counts separate solid bodies by the volume each closed surface encloses.
+  A skin around a sheet lattice legitimately has one outer surface plus one inner surface per
+  enclosed void network; those are reported as sealed voids, not as fragments, with a
+  trapped-powder warning for any void that is still enclosed, escape holes or not. Zero-volume
+  slivers are listed as negligible.
+
+**Compare two runs**: pin a result, change settings, generate again, and flip the stage between
+the pinned and current runs; the panel lists what differs.
 
 ### 6. Export
 
-- **Export STL**: binary STL of the lattice result (outward-oriented triangles)
-- **Export 3MF**: indexed triangle mesh in a standards-based, millimetre-unit 3MF package
-- **Export OBJ**: indexed Wavefront OBJ geometry (the format does not declare units)
-- **Save Project JSON**: a resumable project with its source geometry and workspace state
-
-Validation, part statistics and export live in the **Results** step; below 1120 px the step
-panel sits under the viewer.
+- **3MF**: indexed triangle mesh in a standards-based, millimetre-unit 3MF package
+- **STL**: binary STL of the lattice result (outward-oriented triangles)
+- **OBJ**: indexed Wavefront OBJ geometry (STL and OBJ do not declare units)
+- **Project with part and settings**: a resumable project with its source geometry and
+  workspace state
 
 Every project carries a versioned 32-bit generation seed. Repeated generation with the same
 project, seed, application version, parameters, and resolution is byte-deterministic even when
-tile completion order or the worker-pool size changes. Use **Reseed** for an intentional new
-stochastic result; it lives under **More options** in the Generate step and marks the current
-result out of date rather than discarding it. Generation never draws from ambient randomness. Project JSON preserves the
+tile completion order or the worker-pool size changes. Use **New seed** for an intentional new
+stochastic result; it marks the current result out of date rather than discarding it. Generation never draws from ambient randomness. Project JSON preserves the
 seed and PRNG version, while STL, 3MF, and OBJ exports include the seed in their available
 metadata fields.
 
 Mesh exports can optionally reduce triangle count while keeping simplification
 error within the configured geometric tolerance.
-
-After validation, the Results step also reports generated volume, relative density, material
-reduction, and optional mass when a material density is configured.
 
 ## Architecture
 
@@ -247,27 +240,28 @@ src/
     lattice.ts              # Lattice SDFs + combined shell/core/surface builders
     validation.ts           # Deviation, thickness, manifold, connectivity checks
   workers/
-    lattice-worker.ts       # Generation and validation orchestrator
+    lattice-worker.ts       # Generation orchestrator, for full runs, drafts and comparison tiles
     lattice-tile-worker.ts  # One marching-cubes tile per message (CPU tiled backend)
     tiled-generation.ts     # Bounded worker fan-out, sparse skipping, deterministic merge
     generation-estimate.ts  # Resolution and memory estimates
     progress-reporter.ts    # Throttled generation progress messages
     surface-sample-worker.ts# Poisson surface sampling for hex/tri surface lattices
     validation-worker.ts    # Post-generation validation
+    finish-worker.ts        # Display normals, volume and sealed voids of a generated mesh
   components/
-    Viewer3D.tsx            # Viewer scene orchestration and interaction
-    viewer/                 # Mesh renderers and twelve-lattice demo grid
-    steps/                  # One panel per workflow step (Model … Results)
-    workflow.ts             # Step order, questions, and stepper state rules
-    StepNav.tsx             # Numbered stepper in the top bar
-    ViewerControls.tsx      # Floating view toolbar: modes, cross-section, camera views
-    ExportControls.tsx      # STL, 3MF, OBJ, and project JSON export
+    stage/                  # Title, views, numbers, menu, start screen, run log
+    viewer/                 # The 3D stage: cut shader and handle, camera, painting, comparison
+    panel/                  # The settings panel, its checks, exports and next action
   hooks/
     useLatticeGeneration.ts # Worker lifecycle for generation + validation
+    live-drafts.ts          # Coarse lattice of the current settings (draft-runner.ts, draft-plan.ts)
+    useCompareTiles.ts      # The part in all twelve lattices
     useWorkspaceHotkeys.ts  # Keyboard shortcuts
-    useModelImport.tsx      # STL / project / sample intake shared by the start card and Model step
+    useModelImport.tsx      # Part, project and sample intake
   store/
     useStore.ts             # Zustand global state + preference-only persistence
+    useDraft.ts             # The live draft, never exported or saved
+    shape-key.ts            # Which settings change the shape
   types/
     project.ts              # Data model, params, presets, param sanitization
   utils/
@@ -296,7 +290,7 @@ record](./docs/performance/wasm-kernel.md) and [the backend decision](./docs/per
 
 ## Privacy & data
 
-Optional usage analytics start off. Opt in or withdraw in the top bar's **⋯ project menu → Privacy & data**; browser privacy signals suppress sends. Only fixed values can be collected: operation counts, fixed failure codes, and coarse ranges for durations, saved project size and lattice cell count, with no model contents, filenames, error messages, exact sizes, URLs or visitor IDs. The current notice is consent version 2; an earlier (version 1) choice keeps covering only the original counts until you allow the updated analytics. You can download this page's diagnostic counts as a JSON report to inspect and share yourself. Collection also requires a deliberately configured and enabled backend. See [the data boundary and rollout](docs/glimpse.md).
+Optional usage analytics start off. Opt in or withdraw under **OpenLattice3D menu → Privacy & data**; browser privacy signals suppress sends. Only fixed values can be collected: operation counts, fixed failure codes, and coarse ranges for durations, saved project size and lattice cell count, with no model contents, filenames, error messages, exact sizes, URLs or visitor IDs. The current notice is consent version 2; an earlier (version 1) choice keeps covering only the original counts until you allow the updated analytics. You can download this page's diagnostic counts as a JSON report to inspect and share yourself. Collection also requires a deliberately configured and enabled backend. See [the data boundary and rollout](docs/glimpse.md).
 
 ## Testing
 

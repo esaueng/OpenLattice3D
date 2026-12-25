@@ -6,6 +6,7 @@ import { diffSnapshotParams } from './pinned-run-diff';
 function snapshot(params: Partial<LatticeParams> = {}): GenerationSnapshot {
   return {
     signature: 'x',
+    shapeKey: 'x',
     params: { ...DEFAULT_PARAMS, ...params },
     generationSeed: 1,
     sourceKey: 'sphere',
@@ -27,8 +28,14 @@ describe('diffSnapshotParams', () => {
     expect(diffSnapshotParams(a, b)).toEqual([
       'stretch (1, 1, 1) → (1, 1, 2)',
       'rotation (0, 0, 0) → (0, 0, 45)',
-      'graded density false → true',
+      'gradient',
     ]);
+  });
+
+  it('names the lattice, the skin and the detail as the panel does', () => {
+    const a = snapshot({ latticeType: 'schwarzP', exportResolution: 4 });
+    const b = snapshot({ latticeType: 'bcc', exportResolution: 6, noShell: true, escapeHoles: true, escapeHoleCount: 3 });
+    expect(diffSnapshotParams(a, b)).toEqual(['Schwarz P → BCC', 'skin solid → open', 'escape holes', 'finer detail']);
   });
 
   it('returns nothing without both snapshots', () => {

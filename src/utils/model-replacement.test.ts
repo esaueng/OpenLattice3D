@@ -11,7 +11,7 @@ function state(overrides: Partial<ReplaceableWorkState> = {}): ReplaceableWorkSt
     pinnedRun: null,
     keepOutTris: EMPTY,
     keepInTris: EMPTY,
-    demoModeActive: false,
+    comparing: false,
     ...overrides,
   };
 }
@@ -31,7 +31,7 @@ describe('workLostByReplacingModel', () => {
     expect(workLostByReplacingModel(state({ keepOutTris: new Set([1, 2]), keepInTris: new Set([3]) })))
       .toMatchObject({ paintedFaces: 3, result: false });
     expect(workLostByReplacingModel(state({ pinnedRun: {} }))).toMatchObject({ pinnedRun: true });
-    expect(workLostByReplacingModel(state({ demoModeActive: true }))).toMatchObject({ comparison: true });
+    expect(workLostByReplacingModel(state({ comparing: true }))).toMatchObject({ comparison: true });
   });
 });
 

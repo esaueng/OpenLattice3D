@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test'
-import { generateLowResolution, goToStep, loadSampleSphere, openWorkspace, sidePanel } from './helpers'
+import { expectDraft, generateCoarse, loadSampleSphere, openMenu, openWorkspace, panel, partTitle, verdict } from './helpers'
 
 test('sample sphere generates, validates and exports a non-empty STL', async ({ page }) => {
   await openWorkspace(page)
   await loadSampleSphere(page)
-  await generateLowResolution(page)
+  await generateCoarse(page)
 
-  const exportStl = sidePanel(page).getByRole('button', { name: /^Export (previous )?STL( anyway)?$/ })
+  const exportStl = panel(page).getByRole('button', { name: /^Export STL( anyway)?$/ })
   const downloadPromise = page.waitForEvent('download')
   await exportStl.click()
   const download = await downloadPromise
@@ -32,7 +32,7 @@ test('generation runs in the WebAssembly kernel, not its fallback', async ({ pag
   })
   await openWorkspace(page)
   await loadSampleSphere(page)
-  await generateLowResolution(page)
+  await generateCoarse(page)
   expect(kernels.length).toBeGreaterThan(0)
   expect(kernels.every((status) => status === 200)).toBe(true)
   expect(workers).toContain('kernel-tile-worker')
@@ -43,10 +43,10 @@ test('generation runs in the WebAssembly kernel, not its fallback', async ({ pag
 test('loading a sample over a result asks first, and "Keep current model" keeps it', async ({ page }) => {
   await openWorkspace(page)
   await loadSampleSphere(page)
-  await generateLowResolution(page)
+  await generateCoarse(page)
 
-  await goToStep(page, 'Model')
-  await sidePanel(page).getByRole('group', { name: 'Sample parts' }).getByRole('button', { name: /Cube/ }).click()
+  const menu = await openMenu(page)
+  await menu.getByRole('group', { name: 'Sample parts' }).getByRole('button', { name: /Cube/ }).click()
 
   const prompt = page.getByRole('alertdialog', { name: /Replace Sphere R=25mm with/ })
   await expect(prompt).toBeVisible()
@@ -56,7 +56,45 @@ test('loading a sample over a result asks first, and "Keep current model" keeps 
   await keep.click()
 
   await expect(prompt).toBeHidden()
-  await expect(page.getByLabel('Project status')).toContainText('Sphere R=25mm')
-  // The result survived: Results is still reachable.
-  await goToStep(page, 'Results')
+  await expect(partTitle(page)).toHaveText('Sphere R=25mm')
+  // The result survived.
+  await expect(verdict(page)).toBeVisible()
+})
+
+test('the live draft follows the settings, and a full result gives way to it', async ({ page }) => {
+  await openWorkspace(page)
+  await loadSampleSphere(page)
+  await expectDraft(page)
+  const numbers = page.getByRole('group', { name: 'Lattice in numbers' })
+  const weight = numbers.locator('.number.is-big strong')
+  const thin = await weight.textContent()
+  await panel(page).getByLabel('Wall', { exact: true }).fill('3')
+  await page.keyboard.press('Enter')
+  await expect(weight).not.toHaveText(thin!, { timeout: 30_000 })
+
+  await generateCoarse(page)
+  await expect(numbers).not.toContainText('≈')
+  await panel(page).getByLabel('Wall', { exact: true }).fill('2')
+  await page.keyboard.press('Enter')
+  await expect(verdict(page)).toHaveText('Checks are out of date')
+  await expectDraft(page)
+  await expect(panel(page).getByRole('button', { name: 'Generate full detail' })).toBeVisible()
+  // The older full lattice can still be taken away.
+  await expect(panel(page).getByRole('button', { name: /^Export (previous 3MF|3MF anyway)$/ })).toBeVisible()
+})
+
+test('the comparison shows twelve lattices and hands over the one that is picked', async ({ page }) => {
+  await openWorkspace(page)
+  await loadSampleSphere(page)
+  await page.getByRole('button', { name: 'Compare lattices' }).click()
+  const tiles = page.getByRole('group', { name: 'Lattices on this part' }).getByRole('button')
+  await expect(tiles).toHaveCount(12)
+  await expect(page.getByText('All previews ready')).toBeAttached({ timeout: 60_000 })
+  for (const tile of await tiles.all()) await expect(tile).toContainText(/≈ [\d.]+ g, \d+% filled/)
+
+  await tiles.filter({ hasText: 'BCC' }).click()
+  await panel(page).getByRole('button', { name: 'Use BCC' }).click()
+  await expect(panel(page).getByRole('radio', { name: 'BCC' })).toBeChecked()
+  await expect(page.getByRole('button', { name: 'Compare lattices' })).toHaveAttribute('aria-pressed', 'false')
+  await expectDraft(page)
 })

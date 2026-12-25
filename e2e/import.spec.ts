@@ -1,12 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
-import { binaryStlCube, importCube, openWorkspace, sidePanel, stepEyebrow } from './helpers'
+import { binaryStlCube, importCube, openWorkspace, panel, partTitle } from './helpers'
 
 const FILE_NAME = 'e2e-cube.stl'
 
 async function expectCubeImported(page: Page) {
-  await expect(page.getByLabel('Project status')).toContainText(FILE_NAME)
-  await expect(stepEyebrow(page)).toContainText('Model')
-  const facts = sidePanel(page).locator('dl.facts')
+  await expect(partTitle(page)).toHaveText(FILE_NAME)
+  const facts = panel(page).locator('dl.facts')
   await expect(facts).toContainText(FILE_NAME)
   // 20 mm cube: 12 triangles, 8 shared vertices, closed. Millimetres are kept as-is.
   await expect(facts).toContainText(/Triangles\s*12(?!\d)/)
@@ -18,7 +17,7 @@ async function expectCubeImported(page: Page) {
 
 test('imports a binary STL through the file input', async ({ page }) => {
   await openWorkspace(page)
-  // The hidden model picker behind "Import model"; set its files directly.
+  // The hidden model picker behind "Open a part"; set its files directly.
   await importCube(page, FILE_NAME)
   await expectCubeImported(page)
 })
