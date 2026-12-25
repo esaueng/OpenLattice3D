@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   GenerationWorkerController,
+  parseGenerationResponse,
   type GenerationResultResponse,
   type GenerationWorkerCallbacks,
   type GenerationWorkerLike,
@@ -89,6 +90,34 @@ describe('main generation worker lifecycle', () => {
     expect(causes).toEqual(['worker']);
   });
 
+  it('offers a crash for recovery before reporting it, but no other failure and never after a cancel', () => {
+    const cases: [(worker: FakeWorker) => void, boolean][] = [
+      [(worker) => worker.crash('boom'), true],
+      [(worker) => worker.onerror?.({ message: 'blocked', starting: true }), false],
+      [(worker) => worker.messageError(), false],
+      [(worker) => worker.emit({ type: 'error', message: 'too thin', diagnostic: 'worker' }), false],
+    ];
+    for (const [fail, offered] of cases) {
+      for (const recovers of [true, false]) {
+        const worker = new FakeWorker();
+        const controller = new GenerationWorkerController();
+        const state = harness();
+        const crashes: string[] = [];
+        controller.start(worker, { ...state.callbacks, onCrash: (message) => { crashes.push(message); return recovers; } });
+        fail(worker);
+        expect(crashes).toEqual(offered ? ['Generation worker crashed: boom'] : []);
+        expect(state.failures).toHaveLength(offered && recovers ? 0 : 1);
+      }
+    }
+    const worker = new FakeWorker();
+    const controller = new GenerationWorkerController(() => undefined);
+    const crashes: string[] = [];
+    controller.start(worker, { ...harness().callbacks, onCrash: (message) => { crashes.push(message); return true; } });
+    controller.cancel({ type: 'cancel' });
+    worker.crash();
+    expect(crashes).toEqual([]);
+  });
+
   it('accepts a fixed progress cause and rejects any other value as malformed', () => {
     const worker = new FakeWorker();
     const seen: unknown[] = [];
@@ -112,6 +141,16 @@ describe('main generation worker lifecycle', () => {
     expect(ui.generating).toBe(false);
     expect(ui.error).toMatch(/malformed/);
     expect(controller.isActive).toBe(false);
+  });
+
+  it('accepts the validation copy in pieces only when they add up to the mesh', () => {
+    const part = (triangles: number) => ({ positions: new Float32Array(triangles * 9), normals: new Float32Array(triangles * 3) });
+    const mesh = { type: 'result', ...part(3), triCount: 3, backend: 'wasm-tiled' };
+    expect(parseGenerationResponse({ ...mesh, validationParts: [part(1), part(2)] })).not.toBeNull();
+    for (const validationParts of [[part(1)], [part(3), null], 'parts', [{ ...part(3), positions: new Float32Array(9) }]]) {
+      expect(parseGenerationResponse({ ...mesh, validationParts })).toBeNull();
+    }
+    expect(parseGenerationResponse({ ...mesh, backend: 'other' })).toBeNull();
   });
 
   it('reports a generation request that cannot be posted', () => {

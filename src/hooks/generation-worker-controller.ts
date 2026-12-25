@@ -1,4 +1,7 @@
 import { parseFailureCause, type FailureCause } from '../utils/failure-cause';
+import type { MeshPart, TileBackend } from '../workers/tile-types';
+
+const BACKENDS: readonly unknown[] = ['cpu-single', 'cpu-tiled', 'wasm-tiled'] satisfies TileBackend[];
 
 export type GenerationProgressResponse = {
   type: 'progress';
@@ -14,10 +17,11 @@ export type GenerationResultResponse = {
   positions: Float32Array;
   normals: Float32Array;
   triCount: number;
-  backend?: 'cpu-single' | 'cpu-tiled';
+  backend?: TileBackend;
   vertexNormals?: Float32Array;
   validationPositions?: Float32Array;
   validationNormals?: Float32Array;
+  validationParts?: MeshPart[];
   surfaceSamplePositions?: Float32Array;
   surfaceSampleNormals?: Float32Array;
   surfaceSampleHoleScales?: Float32Array;
@@ -35,6 +39,8 @@ export type GenerationResponse = GenerationProgressResponse | GenerationResultRe
 
 export type WorkerErrorLike = {
   message?: string;
+  /** Set when no worker could be started, rather than a running one crashing. */
+  starting?: boolean;
   preventDefault?: () => void;
 };
 
@@ -51,6 +57,8 @@ export interface GenerationWorkerCallbacks {
   onResult(response: GenerationResultResponse): void;
   /** `cause` is 'worker' when the worker itself failed, or a cause the worker reported. */
   onFailure(message: string, cause?: FailureCause): void;
+  /** Called first when a running worker crashed. Return true to recover; `onFailure` is then not called. */
+  onCrash?(message: string): boolean;
 }
 
 type ActiveSession = {
@@ -61,6 +69,19 @@ type ActiveSession = {
 
 function optionalFloat32Array(value: unknown): boolean {
   return value === undefined || value instanceof Float32Array;
+}
+
+/** Absent, or pieces that add up to exactly the reported mesh. */
+function validParts(value: unknown, triCount: number): boolean {
+  if (value === undefined) return true;
+  if (!Array.isArray(value)) return false;
+  let triangles = 0;
+  for (const part of value as (Partial<MeshPart> | null)[]) {
+    if (!(part?.positions instanceof Float32Array) || !(part.normals instanceof Float32Array)) return false;
+    if (part.positions.length !== part.normals.length * 3) return false;
+    triangles += part.normals.length / 3;
+  }
+  return triangles === triCount;
 }
 
 export function parseGenerationResponse(value: unknown): GenerationResponse | null {
@@ -97,11 +118,12 @@ export function parseGenerationResponse(value: unknown): GenerationResponse | nu
     || (response.vertexNormals instanceof Float32Array && response.vertexNormals.length < (response.triCount as number) * 9)
     || (response.validationPositions instanceof Float32Array && response.validationPositions.length < (response.triCount as number) * 9)
     || (response.validationNormals instanceof Float32Array && response.validationNormals.length < (response.triCount as number) * 3)
+    || !validParts(response.validationParts, response.triCount as number)
     || !optionalFloat32Array(response.surfaceSamplePositions)
     || !optionalFloat32Array(response.surfaceSampleNormals)
     || !optionalFloat32Array(response.surfaceSampleHoleScales)
     || (response.thinFilterSkipped !== undefined && typeof response.thinFilterSkipped !== 'string')
-    || (response.backend !== undefined && response.backend !== 'cpu-single' && response.backend !== 'cpu-tiled')
+    || (response.backend !== undefined && !BACKENDS.includes(response.backend))
   ) return null;
   return response as unknown as GenerationResultResponse;
 }
@@ -131,7 +153,8 @@ export class GenerationWorkerController {
       const detail = typeof event.message === 'string' && event.message.trim()
         ? `: ${event.message.trim()}`
         : '';
-      this.fail(session, `Generation worker crashed${detail}`, 'worker');
+      if (event.starting) this.fail(session, `Could not start generation worker${detail}`, 'worker');
+      else this.fail(session, `Generation worker crashed${detail}`, 'worker', true);
     };
     worker.onmessageerror = () => {
       this.fail(session, 'Generation worker returned an unreadable response', 'worker');
@@ -148,6 +171,11 @@ export class GenerationWorkerController {
       const detail = error instanceof Error && error.message ? `: ${error.message}` : '';
       this.fail(session, `Could not start generation worker${detail}`, 'worker');
     }
+  }
+
+  /** End the run as failed because its request could not be put together. */
+  abort(message: string, cause?: FailureCause): void {
+    if (this.active) this.fail(this.active, message, cause);
   }
 
   cancel(cancelMessage: unknown, terminateDelayMs = 50): boolean {
@@ -190,10 +218,11 @@ export class GenerationWorkerController {
     session.callbacks.onResult(response);
   }
 
-  private fail(session: ActiveSession, message: string, cause?: FailureCause): void {
+  private fail(session: ActiveSession, message: string, cause?: FailureCause, crashed = false): void {
     if (!this.isCurrent(session)) return;
     this.active = null;
     session.worker.terminate();
+    if (crashed && session.callbacks.onCrash?.(message)) return;
     if (cause) session.callbacks.onFailure(message, cause);
     else session.callbacks.onFailure(message);
   }

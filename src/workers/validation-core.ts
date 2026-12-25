@@ -1,6 +1,7 @@
 // Validation pipeline run by validation-worker.ts, kept free of worker globals
 // so it can be unit-tested in Node.
 import { MeshBVH } from '../geometry/bvh';
+import type { MarchingCubesResult } from '../geometry/marching-cubes';
 import {
   buildCombinedSDF,
   buildSampleShapeLattice,
@@ -31,13 +32,16 @@ import {
 import type { LatticeParams, SampleShape, ValidationResult } from '../types/project';
 import type { Vec3 } from '../geometry/vec3';
 import type { FailureCause } from '../utils/failure-cause';
+import type { MeshPart } from './tile-types';
 
 type SdfFunction = (x: number, y: number, z: number) => number;
 
 export interface ValidationWorkerMessage {
   type: 'validate';
-  positions: Float32Array;
-  normals: Float32Array;
+  /** The generated mesh: whole, or as `parts` in triangle order. */
+  positions?: Float32Array;
+  normals?: Float32Array;
+  parts?: MeshPart[];
   triCount: number;
   params: LatticeParams;
   generationSeed: number;
@@ -97,13 +101,28 @@ function proceduralShape(msg: ValidationWorkerMessage): SampleShape | null {
   return msg.sampleShape || (msg.sphereMode ? 'sphere' : null);
 }
 
+/** The generated mesh in one piece. */
+function generatedMesh(msg: ValidationWorkerMessage): MarchingCubesResult {
+  if (msg.positions && msg.normals) return { positions: msg.positions, normals: msg.normals, triCount: msg.triCount };
+  if (!msg.parts) throw new Error('Validation needs the generated mesh');
+  const positions = new Float32Array(msg.triCount * 9);
+  const normals = new Float32Array(msg.triCount * 3);
+  let at = 0;
+  for (const part of msg.parts) {
+    positions.set(part.positions, at * 3);
+    normals.set(part.normals, at);
+    at += part.normals.length;
+  }
+  return { positions, normals, triCount: msg.triCount };
+}
+
 export function runProceduralValidation(
   msg: ValidationWorkerMessage,
   objectSdf: ObjectSdf,
   sdf: SdfFunction,
   onProgress?: (fraction: number) => void,
 ): ValidationResult {
-  const result = { positions: msg.positions, normals: msg.normals, triCount: msg.triCount };
+  const result = generatedMesh(msg);
   // Every sample shape has an analytic envelope, so deviation is measured for
   // all of them; an unmeasurable result is reported as such, never as 0 mm.
   const outward = checkAnalyticOuterDeviation(result, objectSdf, msg.params.toleranceMm);
@@ -143,7 +162,7 @@ export function validateGeneratedResult(
   msg: ValidationWorkerMessage,
   onProgress?: (fraction: number) => void,
 ): ValidationResult {
-  const result = { positions: msg.positions, normals: msg.normals, triCount: msg.triCount };
+  const result = generatedMesh(msg);
   const surfaceSamples = unpackSurfaceSamples(
     msg.surfaceSamplePositions,
     msg.surfaceSampleNormals,

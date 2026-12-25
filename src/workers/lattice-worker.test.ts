@@ -1,0 +1,158 @@
+// Drives the generation worker's own message handler, with the kernel's tile
+// workers run in this thread, against the TypeScript path it replaces.
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { InlineKernelWorker } from '../backend/wasm-backend';
+import { compareBackendResults, formatParityReport } from '../backend/parity';
+import { analyzeTopology, signedVolume } from '../geometry/__tests__/helpers';
+import { generateCubeMesh } from '../geometry/mesh-analysis';
+import { sampleShapeBounds } from '../geometry/sample-shapes';
+import { DEFAULT_PARAMS, type LatticeParams } from '../types/project';
+import type { WorkerIdleMessage, WorkerMessage, WorkerResponse } from './lattice-worker';
+
+type Reply = WorkerResponse | WorkerIdleMessage;
+
+const kernelBytes = new Uint8Array(readFileSync(new URL('./kernel/lattice-kernel.wasm', import.meta.url)));
+
+/** A fresh worker module; `kernel` says whether it can load the kernel, `tileWorker` what a tile worker is. */
+async function startWorker(kernel: boolean, tileWorker: () => object = () => new InlineKernelWorker()) {
+  vi.resetModules();
+  const replies: Reply[] = [];
+  let ended: (() => void) | null = null;
+  vi.stubGlobal('fetch', async () => new Response(kernel ? kernelBytes : null, { status: kernel ? 200 : 404 }));
+  vi.stubGlobal('Worker', class {
+    constructor() {
+      // Without the kernel, refuse the TypeScript tile workers too: that leaves the reference path.
+      if (!kernel) throw new Error('No workers here');
+      return tileWorker();
+    }
+  });
+  const postMessage = (reply: Reply) => {
+    replies.push(reply);
+    if (reply.type === 'idle') ended?.();
+  };
+  const scope = { postMessage, onmessage: null as ((event: { data: WorkerMessage }) => void) | null };
+  vi.stubGlobal('self', scope);
+  vi.stubGlobal('postMessage', postMessage);
+  await import('./lattice-worker');
+  const send = (message: WorkerMessage) => scope.onmessage!({ data: message });
+  return {
+    replies,
+    send,
+    async generate(message: Omit<WorkerMessage, 'type' | 'persistent'>) {
+      const from = replies.length;
+      const done = new Promise<void>((resolve) => { ended = resolve; });
+      send({ type: 'generate', persistent: true, ...message });
+      await done;
+      const own = replies.slice(from);
+      return {
+        result: own.find((reply): reply is WorkerResponse => reply.type === 'result'),
+        error: own.find((reply): reply is WorkerResponse => reply.type === 'error'),
+        idle: own.at(-1) as WorkerIdleMessage,
+        messages: own.map((reply) => ('message' in reply && reply.message) || ''),
+      };
+    },
+  };
+}
+
+beforeEach(() => { vi.spyOn(console, 'info').mockImplementation(() => undefined); });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const params = (change: Partial<LatticeParams>): LatticeParams => ({ ...DEFAULT_PARAMS, ...change });
+
+describe('generation worker with the kernel', () => {
+  it.each([
+    ['shell and core', params({})],
+    ['escape holes', params({ escapeHoles: true, escapeHoleCount: 3 })],
+    ['a resolvable thin-section filter', params({ thinSectionFilter: 3, wallThickness: 4, escapeHoles: true })],
+    ['a filter finer than the grid', params({ thinSectionFilter: 0.4 })],
+  ])('agrees with the TypeScript path within the parity gate: %s', async (_name, settings) => {
+    const message = { params: settings, resolution: 48, generationSeed: 3, sampleShape: 'cube' as const, sphereRadius: 25 };
+    const fast = await (await startWorker(true)).generate(message);
+    const slow = await (await startWorker(false)).generate(message);
+    expect(fast.result?.backend, fast.messages.join('\n')).toBe('wasm-tiled');
+    expect(slow.result?.backend).not.toBe('wasm-tiled');
+    expect(fast.idle).toEqual({ type: 'idle', keep: true });
+    expect(slow.idle).toEqual({ type: 'idle', keep: false });
+    expect(fast.result!.thinFilterSkipped).toBe(slow.result!.thinFilterSkipped);
+    const mesh = ({ positions, normals, triCount }: WorkerResponse) => ({ positions: positions!, normals: normals!, triCount: triCount! });
+    const report = compareBackendResults(
+      {
+        name: 'worker', description: '', shape: 'cube', sphereRadius: 25, params: settings, generationSeed: 3,
+        bounds: sampleShapeBounds('cube', 25, settings.cellSize * 0.5), resolution: 48,
+      },
+      mesh(slow.result!), mesh(fast.result!), 'cpu-single', 'wasm-tiled',
+    );
+    expect(report.passed, formatParityReport(report)).toBe(true);
+  });
+
+  it('cuts an imported mesh and ships validation the same triangles', async () => {
+    const part = generateCubeMesh(24);
+    const worker = await startWorker(true);
+    worker.send({ type: 'prepare', meshPositions: part.positions, meshTriCount: part.triCount, meshKey: 1 });
+    const { result } = await worker.generate({
+      params: params({ latticeType: 'octet' }), resolution: 48, generationSeed: 0,
+      meshPositions: part.positions, meshNormals: part.normals, meshTriCount: part.triCount, meshKey: 1, keepInTris: [0], keepOutTris: [3],
+    });
+    expect(result!.backend).toBe('wasm-tiled');
+    const mesh = { positions: result!.positions!, normals: result!.normals!, triCount: result!.triCount! };
+    expect(analyzeTopology(mesh)).toMatchObject({ boundaryEdges: 0, nonManifoldEdges: 0 });
+    expect(signedVolume(mesh)).toBeLessThan(24 ** 3);
+    const parts = result!.validationParts!;
+    expect(new Float32Array(parts.flatMap((piece) => [...piece.positions]))).toEqual(mesh.positions);
+    expect(result!.vertexNormals).toHaveLength(mesh.triCount * 9);
+  });
+
+  it('continues in TypeScript when a tile worker fails', async () => {
+    class Trapped extends InlineKernelWorker {
+      override postMessage(message: Parameters<InlineKernelWorker['postMessage']>[0]) {
+        if (message.type === 'tile') queueMicrotask(() => this.onmessage?.({ data: { type: 'error', runId: message.runId, message: 'unreachable' } }));
+        else super.postMessage(message);
+      }
+    }
+    let created = 0;
+    const worker = await startWorker(true, () => {
+      // The kernel's pool gets trapped workers; the TypeScript tile pool after it gets none.
+      if (created++ >= 64) throw new Error('No workers here');
+      return new Trapped();
+    });
+    vi.stubGlobal('navigator', { hardwareConcurrency: 2 });
+    const { result, error, messages } = await worker.generate({
+      params: params({}), resolution: 24, generationSeed: 0, sampleShape: 'cube', sphereRadius: 25,
+    });
+    expect(messages.some((text) => text.includes('falling back to TypeScript'))).toBe(true);
+    expect(error).toBeUndefined();
+    expect(result!.backend).not.toBe('wasm-tiled');
+    expect(result!.triCount).toBeGreaterThan(0);
+  });
+
+  it('leaves the kernel out when asked to, after a crash', async () => {
+    const worker = await startWorker(true, () => { throw new Error('No workers here'); });
+    const { result, messages } = await worker.generate({
+      params: params({}), resolution: 24, generationSeed: 0, sampleShape: 'cube', sphereRadius: 25, typescriptOnly: true,
+    });
+    expect(result!.backend).toMatch(/^cpu-/);
+    expect(messages.join('\n')).not.toContain('wasm');
+  });
+
+  it('stops on cancel, keeps its workers and generates again', async () => {
+    // One tile per turn of the event loop, so that the cancel arrives between tiles.
+    class Slow extends InlineKernelWorker {
+      override postMessage(message: Parameters<InlineKernelWorker['postMessage']>[0]) {
+        setTimeout(() => super.postMessage(message));
+      }
+    }
+    const worker = await startWorker(true, () => new Slow());
+    const message = { params: params({}), resolution: 96, generationSeed: 0, sampleShape: 'cube' as const, sphereRadius: 25 };
+    const running = worker.generate(message);
+    await vi.waitFor(() => expect(worker.replies.some((reply) => reply.type === 'progress' && reply.message?.startsWith('wasm-tiled:'))).toBe(true), { interval: 1 });
+    worker.send({ type: 'cancel' });
+    const { result, idle } = await running;
+    expect(result === undefined).toBe(true);
+    expect(idle.keep).toBe(true);
+    expect((await worker.generate(message)).result!.backend).toBe('wasm-tiled');
+  });
+});

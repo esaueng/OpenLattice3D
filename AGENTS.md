@@ -84,12 +84,13 @@ and the smoke workflow is disabled by default (see
   `mesh-tiles.ts`). `surface-sample-worker.ts` Poisson-samples surfaces for
   hex/triangle surface lattices.
 - `kernel/` — dependency-free Rust, compiled to WebAssembly SIMD, that samples
-  fields and extracts tiles; `src/workers/kernel/` binds it. The TypeScript
-  field is its reference: change both together, and keep `kernel-parity.test.ts`
-  passing. Commit the rebuilt `.wasm` with any `kernel/` change; CI rebuilds it
-  and compares bytes.
+  fields and extracts tiles; `src/workers/kernel/` binds it. It is the default
+  path, and the TypeScript one is its fallback and its reference: change both
+  together, and keep `kernel-parity.test.ts` passing. Commit the rebuilt `.wasm`
+  with any `kernel/` change; CI rebuilds it and compares bytes.
 - `src/hooks/generation-worker-controller.ts` — worker session lifecycle;
   malformed, stale, and post-cancel results are rejected by session id.
+  `generation-engine.ts` keeps the generation worker alive between runs.
 - `src/components/` — React panels and the Three.js viewer only; keep
   computational geometry out of components.
 - `src/store/useStore.ts` — Zustand global state; browser persistence is

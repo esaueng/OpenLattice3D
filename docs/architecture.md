@@ -11,8 +11,10 @@ positive outside, and are extracted at iso-value zero.
    STL, restores a project, or selects a procedural part.
 2. `useStore` owns the source, sanitized lattice parameters, selection masks,
    viewer state, and undo/redo history.
-3. `useLatticeGeneration` starts `lattice-worker`, reports progress, and rejects
-   malformed or stale run results after failure, cancellation, or replacement.
+3. `useLatticeGeneration` leases `lattice-worker` from `GenerationEngine`, which
+   keeps it warm between runs, reports progress, and rejects malformed or stale
+   run results after failure, cancellation, or replacement. A cancelled worker
+   that is not idle within 100 ms is terminated.
 4. The worker builds a signed-distance evaluator, samples it, extracts triangles
    with marching cubes, and removes disconnected artifacts.
 5. `validation-worker` checks deviation, minimum thickness, manifoldness, and
@@ -48,8 +50,16 @@ local roots.
 
 ## Worker backends
 
-Two production CPU paths are intentionally supported:
+Three production paths are supported:
 
+- `wasm-tiled` runs the Rust kernel (`kernel/`, bound in `src/workers/kernel/`)
+  for sample shapes and imported meshes. `KernelEngine` keeps a pool of tile
+  workers and the packed mesh between runs; `KernelPool` merges tiles by id.
+  Every derived quantity is computed in TypeScript (`scene.ts`), and escape-hole
+  centres are an input. Where the kernel cannot run, or a tile worker crashes,
+  the run continues on the TypeScript paths below. If the generation worker
+  itself crashes, the page retries the run there once. See
+  `docs/performance/wasm-kernel.md`.
 - `cpu-tiled` splits procedural and imported-mesh grids into bounded 32-cell
   tiles, skips tiles proven to be outside the active region, runs a capped
   worker pool, and merges results in deterministic tile order. Imported meshes
@@ -58,11 +68,11 @@ Two production CPU paths are intentionally supported:
   transferred copy per worker otherwise. Mesh tiles are windows of the
   single-worker grid and are merged back in grid order, so their output is
   byte-identical to `cpu-single`.
-- `cpu-single` handles demo grids, hex/triangle surface lattices and
-  thin-section filtering, and serves as the universal fallback.
+- `cpu-single` handles demo grids and perforated hex/triangle bands, thin-section
+  filtering without the kernel, and serves as the universal fallback.
 
-Inactive WebGPU and WASM placeholders were removed. Their reinstatement gates
-and a full GPU marching-cubes design live under `docs/performance/`.
+An inactive WebGPU placeholder was removed. Its reinstatement gates and a full
+GPU marching-cubes design live under `docs/performance/`.
 `src/backend/` makes those gates executable: deterministic fixtures, a
 tolerance-documented parity comparison, fallback and promotion-gate tests, and
 a warm-run benchmark (`npm run bench:backends`). GPU selection remains

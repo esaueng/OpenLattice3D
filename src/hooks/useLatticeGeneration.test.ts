@@ -7,8 +7,10 @@ import { useStore } from '../store/useStore';
 import { DEFAULT_PARAMS, type ValidationResult } from '../types/project';
 import type { WorkerMessage } from '../workers/lattice-worker';
 import type { ValidationWorkerMessage } from '../workers/validation-worker';
+import { CANCEL_GRACE_MS } from './generation-engine';
 import { useLatticeGeneration, type LatticeGenerationControls } from './useLatticeGeneration';
 import { computeStaleness, selectGenerationInputs } from '../store/useResultStaleness';
+import { createBackendGeometryBuffers } from '../utils/browser-features';
 
 vi.mock('../analytics', () => ({
   trackUsage: vi.fn(), trackDiagnostic: vi.fn(), trackFailure: vi.fn(), trackFailureCause: vi.fn(),
@@ -17,6 +19,11 @@ vi.mock('../analytics', () => ({
 }));
 
 type ViewMode = ReturnType<typeof useStore.getState>['viewMode'];
+
+vi.mock('../utils/browser-features', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../utils/browser-features')>();
+  return { ...actual, createBackendGeometryBuffers: vi.fn(actual.createBackendGeometryBuffers) };
+});
 
 vi.mock('../utils/notifications', () => ({
   requestNotificationPermission: vi.fn(),
@@ -36,6 +43,8 @@ class FakeWorker {
     this.message = structuredClone(message, { transfer });
   }
   terminate() { this.terminated = true; }
+  /** The generation worker is ready for another run. */
+  idle() { this.emit({ type: 'idle', keep: true }); }
   emit(data: unknown) { this.onmessage?.({ data }); }
 }
 
@@ -94,7 +103,12 @@ describe('generation inputs and validation lifecycle', () => {
   it.each(modelEdits)('cancels the run when the model changes (%s) and ignores late replies', (_name, edit) => {
     controls.startGeneration();
     const worker = FakeWorker.instances[0];
+    vi.useFakeTimers();
     edit();
+    // Told to stop at once; replaced if it does not.
+    expect(worker.message).toEqual({ type: 'cancel' });
+    vi.advanceTimersByTime(CANCEL_GRACE_MS);
+    vi.useRealTimers();
     expect(worker.terminated).toBe(true);
     expect(useStore.getState().generating).toBe(false);
     worker.emit({ type: 'progress', progress: 1, message: 'stale' });
@@ -143,13 +157,17 @@ describe('generation inputs and validation lifecycle', () => {
 
   it('can generate again after invalidation without accepting an older result', () => {
     controls.startGeneration();
-    const old = FakeWorker.instances[0];
+    const generator = FakeWorker.instances[0];
     useStore.getState().setSampleShape('cube');
     expect(controls.canGenerate()).toBe(true);
     controls.startGeneration();
-    old.emit({ type: 'result', ...mesh });
+    generator.emit({ type: 'result', ...mesh });
     expect(useStore.getState().generating).toBe(true);
-    const worker = finishGeneration(FakeWorker.instances[1]);
+    expect(useStore.getState().resultMesh).toBeNull();
+    // The same worker takes the new run once it has wound down the old one.
+    generator.idle();
+    expect(generator.message).toMatchObject({ type: 'generate', sampleShape: 'cube' });
+    const worker = finishGeneration(generator);
     worker.emit({ type: 'result', validation });
     expect(useStore.getState().validation).toEqual(validation);
     expect(useStore.getState().resultMesh?.triCount).toBe(mesh.triCount);
@@ -168,6 +186,19 @@ describe('generation inputs and validation lifecycle', () => {
     expect(message.keepInTris).toEqual([1]);
     expect(message.meshPositions).toEqual(mesh.positions);
     expect(mesh.positions.byteLength).toBeGreaterThan(0);
+    worker.emit({ type: 'result', validation });
+    expect(useStore.getState().validation).toEqual(validation);
+  });
+
+  it('validates parts whose positions and normals share a buffer', () => {
+    controls.startGeneration();
+    const buffer = new ArrayBuffer(mesh.triCount * 12 * 4);
+    const positions = new Float32Array(buffer, 0, mesh.triCount * 9);
+    const normals = new Float32Array(buffer, mesh.triCount * 9 * 4);
+    positions.set(mesh.positions);
+    FakeWorker.instances[0].emit({ type: 'result', ...mesh, validationParts: [{ positions, normals }] });
+    const worker = FakeWorker.instances.at(-1)!;
+    expect((worker.message as ValidationWorkerMessage).parts![0].positions).toEqual(mesh.positions);
     worker.emit({ type: 'result', validation });
     expect(useStore.getState().validation).toEqual(validation);
   });
@@ -260,6 +291,103 @@ describe('generation inputs and validation lifecycle', () => {
   });
 });
 
+describe('a generation worker that crashes', () => {
+  const messages = () => useStore.getState().logs.map((entry) => entry.message);
+
+  it('retries once on the TypeScript path and logs the backend that finished', () => {
+    useStore.getState().setOriginalMesh(mesh, analyzeMesh(mesh), 'cube.stl');
+    controls.startGeneration();
+    const [first] = FakeWorker.instances;
+    const sent = first.message as WorkerMessage;
+    expect(sent.typescriptOnly).toBeUndefined();
+    first.onerror?.({ message: 'boom' });
+    expect(FakeWorker.instances).toHaveLength(2);
+    // The same run with its own copy of the mesh; the first copy was transferred.
+    expect(FakeWorker.instances[1].message).toEqual({ ...sent, typescriptOnly: true });
+    expect(useStore.getState().generating).toBe(true);
+    expect(useStore.getState().generationError).toBeNull();
+    FakeWorker.instances[1].emit({ type: 'result', ...mesh, backend: 'cpu-tiled' });
+    expect(useStore.getState().resultMesh?.triCount).toBe(mesh.triCount);
+    expect(messages()).toContain('Generation worker crashed: boom. Retrying once on the TypeScript path');
+    expect(messages()).toContain(`Generation complete (cpu-tiled): ${mesh.triCount} triangles`);
+  });
+
+  it('reports a second crash and stops', () => {
+    controls.startGeneration();
+    FakeWorker.instances[0].onerror?.({ message: 'boom' });
+    FakeWorker.instances[1].onerror?.({ message: 'again' });
+    expect(FakeWorker.instances).toHaveLength(2);
+    expect(useStore.getState().generating).toBe(false);
+    expect(useStore.getState().generationError).toBe('Generation worker crashed: again');
+  });
+
+  it('does not retry after a cancel, nor a run that never used the kernel', () => {
+    controls.startGeneration();
+    controls.cancelGeneration();
+    FakeWorker.instances[0].onerror?.({ message: 'boom' });
+    expect(FakeWorker.instances).toHaveLength(1);
+    expect(useStore.getState().generating).toBe(false);
+
+    useStore.getState().updateParams({ latticeType: 'hexagon', variant: 'implicit_conformal', surfaceOnly: true });
+    controls.startGeneration();
+    const worker = FakeWorker.instances.at(-1)!;
+    const count = FakeWorker.instances.length;
+    worker.onerror?.({ message: 'boom' });
+    expect(FakeWorker.instances).toHaveLength(count);
+    expect(useStore.getState().generationError).toBe('Generation worker crashed: boom');
+  });
+
+  it('can still be cancelled during the retry', () => {
+    controls.startGeneration();
+    FakeWorker.instances[0].onerror?.({ message: 'boom' });
+    controls.cancelGeneration();
+    FakeWorker.instances[1].emit({ type: 'result', ...mesh });
+    expect(useStore.getState().resultMesh).toBeNull();
+    expect(useStore.getState().generating).toBe(false);
+  });
+
+  it.each([['first attempt', false], ['retry', true]])('ends the run when there is no memory for the mesh copy of the %s', (_name, retry) => {
+    useStore.getState().setOriginalMesh(mesh, analyzeMesh(mesh), 'cube.stl');
+    const refuse = () => vi.mocked(createBackendGeometryBuffers).mockImplementationOnce(() => {
+      throw new RangeError('Array buffer allocation failed');
+    });
+    if (!retry) refuse();
+    expect(() => controls.startGeneration()).not.toThrow();
+    if (retry) {
+      refuse();
+      expect(() => FakeWorker.instances[0].onerror?.({ message: 'boom' })).not.toThrow();
+    }
+    const worker = FakeWorker.instances.at(-1)!;
+    expect(worker.message).toBeNull();
+    expect(useStore.getState()).toMatchObject({
+      generating: false,
+      progressMessage: 'Generation failed',
+      generationError: 'Could not copy the model for generation: Array buffer allocation failed',
+    });
+    expect(trackUsage).toHaveBeenCalledWith('generation_failed');
+    expect(trackFailureCause).toHaveBeenLastCalledWith('out_of_memory');
+
+    // The worker is free again: the next run goes to it at once.
+    controls.startGeneration();
+    expect(FakeWorker.instances.at(-1)).toBe(worker);
+    expect(worker.message).toMatchObject({ type: 'generate' });
+    finishGeneration(worker);
+    expect(useStore.getState().resultMesh?.triCount).toBe(mesh.triCount);
+  });
+
+  it('reports a run left without a worker when its replacement cannot start', () => {
+    vi.useFakeTimers();
+    controls.startGeneration();
+    controls.cancelGeneration();
+    controls.startGeneration();
+    vi.stubGlobal('Worker', class { constructor() { throw new Error('blocked'); } });
+    vi.advanceTimersByTime(CANCEL_GRACE_MS);
+    vi.useRealTimers();
+    expect(useStore.getState().generating).toBe(false);
+    expect(useStore.getState().generationError).toBe('Could not start generation worker: blocked');
+  });
+});
+
 describe('completed generation view', () => {
   it('shows the first result in a result view', () => {
     controls.startGeneration();
@@ -295,8 +423,10 @@ describe('generation analytics wiring', () => {
   it('counts worker failures without forwarding their private details', () => {
     controls.startGeneration();
     FakeWorker.instances[0].onerror?.({ message: 'private.stl' });
+    FakeWorker.instances[1].onerror?.({ message: 'private.stl' });
     expect(trackUsage).toHaveBeenCalledExactlyOnceWith('generation_failed');
-    expect(trackFailureCause).toHaveBeenCalledExactlyOnceWith('worker');
+    // Once for the crash that was retried, once for the one that ended the run.
+    expect(vi.mocked(trackFailureCause).mock.calls).toEqual([['worker'], ['worker']]);
   });
 });
 

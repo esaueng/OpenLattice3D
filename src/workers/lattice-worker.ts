@@ -26,14 +26,16 @@ import { isPerforatedBand, layoutPerforations, perforationGeometry } from '../ge
 import { closeExtractedBoundaryLoops } from '../geometry/mesh-repair';
 import {
   cutEscapeHolesInField,
+  resolveEscapeHoleCenters,
   shouldApplyEscapeHoles,
 } from '../geometry/escape-holes';
 import type { LatticeParams, ValidationResult, SampleShape } from '../types/project';
 import type { Vec3 } from '../geometry/vec3';
 import { add, sub, dot, length, scale, normalize } from '../geometry/vec3';
 import type { SurfaceHexSample } from '../geometry/lattice';
-import type { TileBackend } from './tile-types';
+import type { MeshPart, TileBackend } from './tile-types';
 import { buildImportedMeshSdf } from './mesh-tiles';
+import { KernelEngine, type KernelMeshSource, type KernelRequest } from './kernel/kernel-engine';
 import {
   ENABLE_SPARSE_TILE_SKIPPING,
   runMeshTiledGeneration,
@@ -102,6 +104,7 @@ function generatedResultTransferList(response: WorkerResponse): Transferable[] {
   if (response.vertexNormals) transfers.push(response.vertexNormals.buffer);
   if (response.validationPositions) transfers.push(response.validationPositions.buffer);
   if (response.validationNormals) transfers.push(response.validationNormals.buffer);
+  for (const part of response.validationParts ?? []) transfers.push(part.positions.buffer, part.normals.buffer);
   if (response.surfaceSamplePositions) transfers.push(response.surfaceSamplePositions.buffer);
   if (response.surfaceSampleNormals) transfers.push(response.surfaceSampleNormals.buffer);
   if (response.surfaceSampleHoleScales) transfers.push(response.surfaceSampleHoleScales.buffer);
@@ -135,7 +138,14 @@ function packSurfaceSamples(samples: SurfaceHexSample[]): {
 }
 
 export interface WorkerMessage {
-  type: 'generate' | 'validate' | 'cancel';
+  /** `prepare` starts the kernel's workers, and packs the mesh if one is given, ahead of a run. */
+  type: 'generate' | 'validate' | 'cancel' | 'prepare';
+  /** Identifies the imported mesh across runs, so its search tree is built once. */
+  meshKey?: number;
+  /** Leave the WebAssembly kernel out of this run: an earlier attempt crashed the worker. */
+  typescriptOnly?: boolean;
+  /** The sender keeps this worker between runs: post `idle` when it can take another. */
+  persistent?: boolean;
   // For generate:
   meshPositions?: Float32Array;
   meshNormals?: Float32Array;
@@ -164,6 +174,8 @@ export interface WorkerResponse {
   /** Independent copies for the validation worker so the UI never copies them. */
   validationPositions?: Float32Array;
   validationNormals?: Float32Array;
+  /** The same copy in pieces, in triangle order; sent instead of the two arrays above. */
+  validationParts?: MeshPart[];
   validation?: ValidationResult;
   surfaceSamplePositions?: Float32Array;
   surfaceSampleNormals?: Float32Array;
@@ -177,6 +189,126 @@ export interface WorkerResponse {
 }
 
 let cancelled = false;
+
+const kernelEngine = new KernelEngine(tileWorkerCount);
+let anonymousMeshKey = 0;
+
+/** Posted to a persistent sender after every run. `keep` is false once the worker holds a fallback run's memory. */
+export interface WorkerIdleMessage {
+  type: 'idle';
+  keep: boolean;
+}
+
+function thinFilterSkippedMessage(params: LatticeParams, spacing: Vec3, resolution: number): string {
+  const largestSpacing = Math.max(...spacing);
+  const needed = Math.ceil((2 * largestSpacing / params.thinSectionFilter) * resolution);
+  return `Cannot remove features under ${params.thinSectionFilter}mm at this grid: samples are ${largestSpacing.toFixed(2)}mm apart. Raise export resolution to about ${needed} or increase the threshold.`;
+}
+
+function meshBounds(positions: Float32Array): { min: Vec3; max: Vec3 } {
+  const min: Vec3 = [Infinity, Infinity, Infinity];
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < positions.length; i += 3) {
+    for (let d = 0; d < 3; d++) {
+      if (positions[i + d] < min[d]) min[d] = positions[i + d];
+      if (positions[i + d] > max[d]) max[d] = positions[i + d];
+    }
+  }
+  return { min, max };
+}
+
+function padded({ min, max }: { min: Vec3; max: Vec3 }, pad: number): { min: Vec3; max: Vec3 } {
+  return { min: [min[0] - pad, min[1] - pad, min[2] - pad], max: [max[0] + pad, max[1] + pad, max[2] + pad] };
+}
+
+function meshSource(msg: WorkerMessage): KernelMeshSource | null {
+  if (!msg.meshPositions || !msg.meshTriCount) return null;
+  // Without a key nothing says two runs share a mesh, so never reuse one.
+  return { key: msg.meshKey ?? --anonymousMeshKey, positions: msg.meshPositions, triCount: msg.meshTriCount };
+}
+
+/**
+ * Generate with the WebAssembly kernel. Returns false when it cannot run here,
+ * so the caller continues on the TypeScript path. A refused request (cancelled,
+ * or over the triangle budget) throws instead: the fallback would refuse it too.
+ */
+async function generateWithKernel(
+  msg: WorkerMessage,
+  shape: SampleShape | null,
+  generationSeed: number,
+  resolution: number,
+  progress: ReturnType<typeof createProgressReporter>,
+): Promise<boolean> {
+  const params = msg.params!;
+  const pad = params.cellSize * 0.5;
+  const started = performance.now();
+  const mesh = shape ? null : meshSource(msg);
+  if (!shape && !mesh) return false;
+  const objectBounds = shape ? sampleShapeBounds(shape, msg.sphereRadius ?? 0, 0) : meshBounds(mesh!.positions);
+  const bounds = shape ? sampleShapeBounds(shape, msg.sphereRadius ?? 0, pad) : padded(objectBounds, pad);
+  const gridCells: Vec3 = [resolution, resolution, resolution];
+  const spacing = bounds.min.map((low, axis) => (bounds.max[axis] - low) / resolution) as Vec3;
+  const opening = params.thinSectionFilter > 0;
+  const openingRuns = opening && openingIsResolvable(params.thinSectionFilter / 2, spacing);
+  const request: KernelRequest = {
+    // Opening must come before escape holes, or it would change their diameter.
+    params: openingRuns ? { ...params, escapeHoles: false } : params,
+    generationSeed,
+    object: shape ? { kind: 'shape', shape, sphereRadius: msg.sphereRadius ?? 0 } : { kind: 'mesh' },
+    mesh,
+    keepOutTris: msg.keepOutTris ?? [],
+    keepInTris: msg.keepInTris ?? [],
+    bounds,
+    gridCells,
+    holeCenters: shouldApplyEscapeHoles(params) ? resolveEscapeHoleCenters(objectBounds, params) : [],
+  };
+  const onProgress = (completed: number, total: number) => progress.report(
+    0.05 + (completed / total) * 0.85,
+    `wasm-tiled: ${completed}/${total} tiles processed`,
+  );
+  try {
+    let response: WorkerResponse;
+    if (openingRuns) {
+      const field = await kernelEngine.sampleSigns(request, onProgress);
+      if (!field) return false;
+      if (cancelled) throw new Error('Cancelled');
+      postMessage({ type: 'progress', progress: 0.9, message: `Removing features under ${params.thinSectionFilter}mm` } as WorkerResponse);
+      openField(field, [resolution + 1, resolution + 1, resolution + 1], spacing, params.thinSectionFilter / 2);
+      cutEscapeHolesInField(field, bounds, gridCells, params, objectBounds);
+      sealFieldBoundary(field, gridCells, 0);
+      const { positions, normals, triCount } = closeExtractedBoundaryLoops(
+        marchingCubesFromField(field, bounds, gridCells, 0, undefined, { vertexIds: true }),
+      ).result;
+      response = attachDisplayAndValidationBuffers({ type: 'result', positions, normals, triCount });
+    } else {
+      const merged = await kernelEngine.generate(request, onProgress);
+      if (!merged) return false;
+      const { parts, ...mesh } = merged;
+      response = { type: 'result', ...mesh, validationParts: parts };
+    }
+    if (cancelled) throw new Error('Cancelled');
+    postMessage({
+      type: 'progress',
+      progress: 0.95,
+      message: `Geometry ready via wasm-tiled in ${Math.round(performance.now() - started)}ms (${kernelEngine.workers} workers)`,
+    } as WorkerResponse);
+    response.backend = 'wasm-tiled';
+    if (opening && !openingRuns) response.thinFilterSkipped = thinFilterSkippedMessage(params, spacing, resolution);
+    postWorkerMessage(response, generatedResultTransferList(response));
+    return true;
+  } catch (err: unknown) {
+    if (cancelled) throw new Error('Cancelled', { cause: err });
+    if (kernelEngine.usable) throw err;
+    const message = err instanceof Error ? err.message : 'unknown error';
+    postMessage({
+      type: 'progress',
+      progress: 0.05,
+      message: `wasm-tiled unavailable (${message}); falling back to TypeScript`,
+      diagnostic: failureCause(err),
+    } as WorkerResponse);
+    return false;
+  }
+}
 
 async function generatePoissonSamplesParallel(
   shape: SampleShape,
@@ -316,11 +448,19 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
 
   if (msg.type === 'cancel') {
     cancelled = true;
+    kernelEngine.cancel();
     terminateTileWorkers();
     return;
   }
 
+  if (msg.type === 'prepare') {
+    // Only a head start: a failure here is reported by the run that needs it.
+    await kernelEngine.prepare(meshSource(msg)).catch(() => null);
+    return;
+  }
+
   cancelled = false;
+  let usedKernel = false;
 
   if (msg.type === 'generate') {
     try {
@@ -361,6 +501,11 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
       const isDemoGrid = Boolean(msg.demoMode);
       const shape = isDemoGrid ? null : (msg.sampleShape || (msg.sphereMode ? 'sphere' : null));
       const isSurfacePolygon = !isDemoGrid && isPerforatedBand(params);
+
+      if (!isDemoGrid && !isSurfacePolygon && !msg.typescriptOnly) {
+        usedKernel = await generateWithKernel(msg, shape, generationSeed, resolution, progressReporter);
+        if (usedKernel) return;
+      }
 
       if (isDemoGrid) {
         const pad = params.cellSize * 0.5;
@@ -695,11 +840,7 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
             radius,
           );
         } else {
-          const largestSpacing = Math.max(...spacing);
-          const needed = Math.ceil(
-            (2 * largestSpacing / params.thinSectionFilter) * resolution,
-          );
-          thinFilterSkipped = `Cannot remove features under ${params.thinSectionFilter}mm at this grid: samples are ${largestSpacing.toFixed(2)}mm apart. Raise export resolution to about ${needed} or increase the threshold.`;
+          thinFilterSkipped = thinFilterSkippedMessage(params, spacing, resolution);
           postMessage({
             type: 'progress',
             progress: 0.44,
@@ -767,6 +908,9 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
       } else {
         postMessage({ type: 'error', message, diagnostic: failureCause(err) } as WorkerResponse);
       }
+      usedKernel = kernelEngine.usable;
+    } finally {
+      if (msg.persistent) postMessage({ type: 'idle', keep: usedKernel } satisfies WorkerIdleMessage);
     }
   }
 };
