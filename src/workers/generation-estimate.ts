@@ -55,6 +55,11 @@ export function estimateGenerationTimings({ params, grid, voxelMm, meshTriangles
   };
 }
 
+/** Seconds left of one step at an even pace, or null when it is done or too little is to tell. */
+export function secondsLeft(elapsedSeconds: number, fraction: number): number | null {
+  return fraction > 0.02 && fraction < 1 ? elapsedSeconds * (1 - fraction) / fraction : null;
+}
+
 /** Whole seconds, at least one: an estimate is no better than that. */
 export function formatDuration(seconds: number): string {
   if (seconds < 90) return `${Math.max(1, Math.round(seconds))} s`;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { gridForResolutionLevel } from '../geometry/generation-limits';
 import { DEFAULT_PARAMS, type LatticeParams } from '../types/project';
-import { estimateGenerationTimings, formatDuration } from './generation-estimate';
+import { estimateGenerationTimings, formatDuration, secondsLeft } from './generation-estimate';
 
 const band: Partial<LatticeParams> = { surfaceOnly: true, variant: 'implicit_conformal' };
 const removal: Partial<LatticeParams> = { thinSectionFilter: 0.8 };
@@ -57,6 +57,14 @@ describe('estimateGenerationTimings', () => {
     const tolerance = Math.max(0.5, seconds / 3);
     expect(Math.abs(totalSeconds - seconds)).toBeLessThanOrEqual(tolerance);
     expect(generationSeconds).toBeLessThan(totalSeconds);
+  });
+});
+
+describe('secondsLeft', () => {
+  it('extends the pace of the step so far', () => {
+    expect(secondsLeft(0.3, 0.1)).toBeCloseTo(2.7);
+    expect(secondsLeft(3, 1)).toBeNull();
+    expect(secondsLeft(0.01, 0)).toBeNull();
   });
 });
 
