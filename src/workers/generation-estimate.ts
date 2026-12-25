@@ -1,49 +1,63 @@
+import { estimatedGenerationTriangles } from '../geometry/generation-limits';
+import { isPerforatedBand } from '../geometry/perforation';
 import type { LatticeParams } from '../types/project';
 
-const LATTICE_COMPLEXITY: Record<LatticeParams['latticeType'], number> = {
-  gyroid: 1,
-  schwarzP: 1,
-  schwarzD: 1.15,
-  neovius: 1.2,
-  iwp: 1.25,
-  bcc: 1.1,
-  octet: 1.2,
-  diamond: 1.25,
-  hexagon: 1.15,
-  triangle: 1.1,
-  voronoi: 1.7,
-  spinodal: 2,
-};
+// Seconds on a 6-core desktop with the WebAssembly kernel, fitted to the runs
+// in generation-estimate.test.ts. Slower computers take proportionally longer.
+const FIXED = 0.15;
+/** Extracting, welding and above all checking the lattice. */
+const PER_OUTPUT_TRIANGLE = 0.6e-6;
+/** Reading an imported mesh and measuring the lattice against it. */
+const PER_IMPORTED_TRIANGLE = 1.5e-6;
+/** Removing thin features: a distance transform of the whole grid on one core. */
+const REMOVAL_PER_VOXEL = 0.18e-6;
+/** Perforated bands are sampled on one core, without the kernel. */
+const SAMPLE_BAND_PER_VOXEL = 0.4e-6;
+const IMPORTED_BAND_PER_VOXEL = 1.1e-6;
+/** The search for the nearest face grows with the detail of an imported mesh. */
+const IMPORTED_BAND_PER_VOXEL_AND_ROOT_TRIANGLE = 0.028e-6;
+/** A band has about half the surface of a filled part. */
+const BAND_TRIANGLE_SHARE = 0.5;
 
-export type GenerationEstimate = {
-  preSeconds: number;
-  marchSeconds: number;
-  validationSeconds: number;
+export interface GenerationRun {
+  params: Pick<LatticeParams, 'thinSectionFilter' | 'variant' | 'latticeType' | 'surfaceOnly'>;
+  /** Grid cells per axis, and the size of one. */
+  grid: number;
+  voxelMm: number;
+  /** Triangles of the imported mesh, or null for a sample part. */
+  meshTriangles: number | null;
+}
+
+export interface GenerationEstimate {
+  /** Until the lattice is on the screen. */
+  generationSeconds: number;
+  /** Until its checks are done, too. */
   totalSeconds: number;
-};
+}
 
-export function estimateGenerationTimings(
-  params: LatticeParams,
-  resolution: number,
-  hasCustomMesh: boolean,
-): GenerationEstimate {
-  const samples = (resolution + 1) ** 3;
-  const cubes = resolution ** 3;
-  const latticeFactor = LATTICE_COMPLEXITY[params.latticeType] ?? 1;
-  const gradientFactor = params.gradientEnabled ? 1.1 : 1;
-  const preSeconds = samples * 2.2e-6 * latticeFactor * gradientFactor;
-  const marchSeconds = cubes * 0.9e-6;
-  const validationSeconds = (preSeconds + marchSeconds) * (hasCustomMesh ? 0.55 : 0.35);
+export function estimateGenerationTimings({ params, grid, voxelMm, meshTriangles }: GenerationRun): GenerationEstimate {
+  const voxels = grid ** 3;
+  let generationSeconds = FIXED;
+  let outputTriangles = estimatedGenerationTriangles(grid);
+  if (isPerforatedBand(params)) {
+    outputTriangles *= BAND_TRIANGLE_SHARE;
+    generationSeconds += voxels * (meshTriangles === null
+      ? SAMPLE_BAND_PER_VOXEL
+      : IMPORTED_BAND_PER_VOXEL + IMPORTED_BAND_PER_VOXEL_AND_ROOT_TRIANGLE * Math.sqrt(meshTriangles));
+  }
+  // The worker skips the removal on a coarser grid than this.
+  if (params.thinSectionFilter > 0 && voxelMm <= params.thinSectionFilter / 2) generationSeconds += voxels * REMOVAL_PER_VOXEL;
   return {
-    preSeconds,
-    marchSeconds,
-    validationSeconds,
-    totalSeconds: Math.max(0.5, preSeconds + marchSeconds + validationSeconds),
+    generationSeconds,
+    totalSeconds: generationSeconds
+      + outputTriangles * PER_OUTPUT_TRIANGLE
+      + (meshTriangles ?? 0) * PER_IMPORTED_TRIANGLE,
   };
 }
 
+/** Whole seconds, at least one: an estimate is no better than that. */
 export function formatDuration(seconds: number): string {
-  if (seconds < 90) return `${Math.round(seconds)} s`;
+  if (seconds < 90) return `${Math.max(1, Math.round(seconds))} s`;
   if (seconds < 90 * 60) return `${Math.round(seconds / 60)} min`;
   return `${(seconds / 3600).toFixed(1)} h`;
 }

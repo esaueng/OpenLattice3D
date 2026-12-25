@@ -733,9 +733,14 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
         }
       }
 
-      const initialEstimate = estimateGenerationTimings(params, resolution, !shape);
-      let smoothedMarchSeconds = initialEstimate.marchSeconds;
-      let estimateLabel = formatDuration(initialEstimate.preSeconds + initialEstimate.marchSeconds);
+      const { generationSeconds } = estimateGenerationTimings({
+        params,
+        grid: resolution,
+        voxelMm: Math.max(...bounds.max.map((max, axis) => max - bounds.min[axis])) / resolution,
+        meshTriangles: shape ? null : msg.meshTriCount!,
+      });
+      let smoothedMarchSeconds = generationSeconds;
+      let estimateLabel = formatDuration(generationSeconds);
       postMessage({
         type: 'progress',
         progress: 0.12,

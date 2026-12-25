@@ -111,7 +111,7 @@ export function buildPreflight(
   const grid = gridForResolution(params.exportResolution);
   const maxSpan = sampledSpanMm(params, extents);
   const voxelMm = maxSpan / grid;
-  const timings = estimateGenerationTimings(params, grid, Boolean(meshInfo));
+  const timings = estimateGenerationTimings({ params, grid, voxelMm, meshTriangles: meshInfo?.triangleCount ?? null });
   // Triangle count scales with the sampled surface, roughly grid².
   const estimatedTriangles = estimatedGenerationTriangles(grid);
   const path = expectedGenerationPath(params);
