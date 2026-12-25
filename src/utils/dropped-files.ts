@@ -6,10 +6,11 @@ import type { MeshFileFormat } from '../geometry/mesh-limits';
 export type ModelFileKind = MeshFileFormat | 'project';
 
 /** Extensions the mesh file picker offers, matching classifyModelFile. */
-export const MESH_FILE_ACCEPT = '.stl,.3mf,.obj';
+export const MESH_FILE_ACCEPT = '.step,.stp,.stl,.3mf,.obj';
 
 export function classifyModelFile(name: string): ModelFileKind | null {
   const lower = name.trim().toLowerCase();
+  if (lower.endsWith('.step') || lower.endsWith('.stp')) return 'step';
   if (lower.endsWith('.stl')) return 'stl';
   if (lower.endsWith('.3mf')) return '3mf';
   if (lower.endsWith('.obj')) return 'obj';
@@ -18,12 +19,12 @@ export function classifyModelFile(name: string): ModelFileKind | null {
 }
 
 export function isMeshFileKind(kind: ModelFileKind | null): kind is MeshFileFormat {
-  return kind === 'stl' || kind === '3mf' || kind === 'obj';
+  return kind !== null && kind !== 'project';
 }
 
 /**
- * The file a drop should import: the first mesh (STL, 3MF or OBJ), else the
- * first project JSON, else the first file (so an unsupported drop still gets
+ * The file a drop should import: the first part (STEP, STL, 3MF or OBJ), else
+ * the first project JSON, else the first file (so an unsupported drop still gets
  * an explanation).
  */
 export function pickDroppedFile<T extends { name: string }>(files: readonly T[]): T | null {

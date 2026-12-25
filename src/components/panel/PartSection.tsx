@@ -7,9 +7,17 @@ import { PanelGroup } from './controls';
 /** What the last import had to say, with the unit question when the size looks off. */
 export function ImportNotice() {
   const notice = useStore((s) => s.importNotice);
+  const reading = useStore((s) => s.readingPart);
   const setImportNotice = useStore((s) => s.setImportNotice);
   const imported = useStore((s) => s.originalMesh !== null);
   const intake = useModelImport();
+  if (reading) {
+    return (
+      <div className="notice" role="status">
+        <p>Reading {reading.fileName}. The first STEP file also loads the STEP reader, about 2 MB.</p>
+      </div>
+    );
+  }
   if (!notice) return null;
   const tone = notice.level === 'error' ? ' is-bad' : notice.level === 'warn' ? ' is-warn' : '';
   return (

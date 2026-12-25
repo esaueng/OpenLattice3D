@@ -61,6 +61,7 @@ npm test           # Vitest, node environment, 60s testTimeout
 npm run build      # prebuild runs npm test, then tsc -b && vite build
 npm run preview    # serve the production dist/ locally
 npm run build:kernel   # rebuild src/workers/kernel/lattice-kernel.wasm from kernel/ (needs rustup)
+npm run update:remus   # copy the STEP reader from the Remus repository (-- <commit> for a new one)
 npm run bench:browser  # time generation in Chromium against an existing dist/
 npm run test:e2e   # Playwright + axe against vite preview on 127.0.0.1:4180 (builds first, skips unit tests)
 ```
@@ -88,6 +89,9 @@ and the smoke workflow is disabled by default (see
   path, and the TypeScript one is its fallback and its reference: change both
   together, and keep `kernel-parity.test.ts` passing. Commit the rebuilt `.wasm`
   with any `kernel/` change; CI rebuilds it and compares bytes.
+- `src/workers/step/` — STEP import: `step-reader.ts` over a copy of the Remus file
+  translator in `remus/` (WebAssembly, fetched only when a STEP file is opened).
+  Never edit `remus/` or `public/licenses/remus/`; replace them with `npm run update:remus`.
 - `src/hooks/generation-worker-controller.ts` — worker session lifecycle;
   malformed, stale, and post-cancel results are rejected by session id.
   `generation-engine.ts` keeps the generation worker alive between runs.

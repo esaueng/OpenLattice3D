@@ -1,2 +1,7 @@
 OpenLattice
 Copyright 2026 Esau Engineering
+
+This product includes the Remus file translators
+(https://github.com/esaueng/remus), Apache License 2.0. Their notice and those
+of the software they include are in public/licenses/remus/, which is
+served with the app.

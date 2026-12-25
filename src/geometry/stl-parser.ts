@@ -18,6 +18,17 @@ const BINARY_TRIANGLE_BYTES = 50;
 
 /** Parse binary or ASCII STL from ArrayBuffer.
  *  Throws on truncated, empty, oversized, or unrecognizable input. */
+/**
+ * Whether the triangles a binary STL header would declare are there. Its first 80
+ * bytes are free text, so they may look like the start of another format; a text
+ * file has letters where the count is, which ask for gigabytes of triangles.
+ */
+export function holdsBinarySTL(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < BINARY_HEADER_BYTES) return false;
+  const triCount = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(80, true);
+  return triCount > 0 && BINARY_HEADER_BYTES + triCount * BINARY_TRIANGLE_BYTES <= bytes.byteLength;
+}
+
 export function parseSTL(buffer: ArrayBuffer, limits: ImportLimits = DEFAULT_IMPORT_LIMITS): TriangleMesh {
   if (buffer.byteLength > limits.maxStlBytes) {
     throw new Error(

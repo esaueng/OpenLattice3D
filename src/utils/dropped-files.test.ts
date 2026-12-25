@@ -8,7 +8,9 @@ describe('dropped files', () => {
     expect(classifyModelFile('study.json')).toBe('project');
     expect(classifyModelFile('mesh.OBJ')).toBe('obj');
     expect(classifyModelFile('plate.3mf')).toBe('3mf');
-    expect(classifyModelFile('part.step')).toBeNull();
+    expect(classifyModelFile('part.step')).toBe('step');
+    expect(classifyModelFile('PART.STP')).toBe('step');
+    expect(classifyModelFile('part.iges')).toBeNull();
     expect(classifyModelFile('stl')).toBeNull();
     expect(classifyModelFile('3mf')).toBeNull();
   });

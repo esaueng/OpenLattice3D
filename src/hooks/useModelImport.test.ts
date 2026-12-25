@@ -16,6 +16,7 @@ import { create3MF } from '../geometry/three-mf';
 import { buildObj } from '../utils/obj';
 import { trackFailure, trackFeature } from '../analytics';
 import { failureCause } from '../utils/failure-cause';
+import { boredPlate, serveTranslator } from '../workers/step/__tests__/step-files';
 
 vi.mock('../analytics', async (importOriginal) => ({
   ...await importOriginal<typeof import('../analytics')>(),
@@ -300,9 +301,69 @@ describe('confirm before replacing work', () => {
   it('explains an unsupported dropped file and keeps the model', async () => {
     const intake = controls();
     intake.loadSample('cube');
-    await intake.importFile({ name: 'part.step', size: 10 } as File);
+    await intake.importFile({ name: 'part.iges', size: 10 } as File);
     expect(useStore.getState().sampleShape).toBe('cube');
-    expect(useStore.getState().importNotice).toMatchObject({ level: 'error', message: expect.stringContaining('.stl, .3mf or .obj'), detail: 'The previous model is still loaded.' });
+    expect(useStore.getState().importNotice).toMatchObject({ level: 'error', message: expect.stringContaining('.step, .stl, .3mf or .obj'), detail: 'The previous model is still loaded.' });
+  });
+});
+
+describe('STEP intake', () => {
+  const stepFile = (name: string, bytes = boredPlate()) => (
+    { name, size: bytes.byteLength, arrayBuffer: async () => bytes.slice().buffer } as unknown as File
+  );
+  const notice = () => useStore.getState().importNotice;
+  beforeEach(() => { serveTranslator(); });
+
+  const reading = () => useStore.getState().readingPart?.fileName ?? null;
+
+  it('says it is reading, then what came of it', async () => {
+    const intake = controls();
+    const importing = intake.importFile(stepFile('plate.step'));
+    expect(reading()).toBe('plate.step');
+    await importing;
+    expect(reading()).toBeNull();
+    expect(useStore.getState()).toMatchObject({ meshFileName: 'plate.step', meshInfo: { isWatertight: true } });
+    expect(notice()?.message).toContain('Imported plate.step');
+
+    await intake.importFile(stepFile('broken.step', boredPlate().slice(0, 5000)));
+    expect(reading()).toBeNull();
+    expect(useStore.getState().meshFileName).toBe('plate.step');
+    expect(notice()).toMatchObject({ level: 'error', detail: 'The previous model is still loaded.' });
+  });
+
+  it('keeps the last message when a second part, opened while the first is read, is held for confirmation', async () => {
+    const intake = controls();
+    await intake.importFile(stepFile('current.step'));
+    const current = notice();
+    useStore.getState().markFaces([0], 'keep_in');
+    const first = intake.importFile(stepFile('first.step'));
+    const second = intake.importFile(stepFile('second.step'));
+    expect(reading()).toBe('second.step');
+    await Promise.all([first, second]);
+    expect(usePendingReplacement.getState().pending).toMatchObject({ kind: 'mesh', fileName: 'second.step' });
+    expect(reading()).toBeNull();
+    expect(notice()).toBe(current);
+    intake.confirmReplacement();
+    expect(notice()?.message).toContain('Imported second.step');
+  });
+
+  it('shows why a dropped file was refused, even while a part is being read', async () => {
+    const intake = controls();
+    const importing = intake.importFile(stepFile('plate.step'));
+    await intake.importFile({ name: 'drawing.pdf', size: 10 } as File);
+    expect(reading()).toBeNull();
+    expect(notice()).toMatchObject({ level: 'error', message: expect.stringContaining('Could not import drawing.pdf') });
+    await importing;
+    expect(notice()?.message).toContain('Imported plate.step');
+  });
+
+  it('stops saying it is reading once another part takes over', async () => {
+    const intake = controls();
+    const importing = intake.importFile(stepFile('slow.step'));
+    intake.loadSample('cube');
+    await importing;
+    expect(reading()).toBeNull();
+    expect(useStore.getState()).toMatchObject({ sampleShape: 'cube', originalMesh: null });
   });
 });
 

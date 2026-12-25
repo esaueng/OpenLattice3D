@@ -1,5 +1,5 @@
 // Model intake shared by the Model step and the empty-viewer start card:
-// STL/3MF/OBJ import with orientation and unit checks, project/parameter JSON, samples.
+// STEP/STL/3MF/OBJ import with orientation and unit checks, project/parameter JSON, samples.
 import { useCallback, useEffect, useRef } from 'react';
 import { useStore } from '../store/useStore';
 import { assertFileSizeWithinBudget, DEFAULT_IMPORT_LIMITS, MESH_FORMAT_LABEL, meshFileByteBudget, type MeshFileFormat } from '../geometry/mesh-limits';
@@ -62,6 +62,8 @@ export function useModelImport() {
       // Check the declared size before reading: arrayBuffer() would otherwise
       // pull the whole file into tab memory before any limit could apply.
       assertFileSizeWithinBudget(file.size, meshFileByteBudget(format), `${MESH_FORMAT_LABEL[format]} file ${file.name}`);
+      // The first STEP file fetches its reader, which can take a while on a slow connection.
+      store.setReadingPart(format === 'step' ? { fileName: file.name, epoch } : null);
       const result = await modelIntake.run(epoch, { kind: format, file });
       if (!result || useStore.getState().modelIntakeEpoch !== epoch) return;
       if (result.kind !== 'mesh') throw new Error('Import worker returned the wrong file kind');
@@ -80,6 +82,7 @@ export function useModelImport() {
       });
     } finally {
       if (activeIntake.current === epoch) activeIntake.current = null;
+      if (useStore.getState().readingPart?.epoch === epoch) store.setReadingPart(null);
     }
   }, [commitMesh, deferIfWorkAtRisk, store]);
 
@@ -160,10 +163,10 @@ export function useModelImport() {
   }, [importProject]);
 
   const rejectUnsupported = useCallback((file: File) => {
-    store.addLog(`Import skipped: ${file.name} is not an STL, 3MF, OBJ or project file`, 'warn');
+    store.addLog(`Import skipped: ${file.name} is not a STEP, STL, 3MF, OBJ or project file`, 'warn');
     store.setImportNotice({
       level: 'error',
-      message: `Could not import ${file.name}: use an .stl, .3mf or .obj mesh, or a .json project file.`,
+      message: `Could not import ${file.name}: use a .step, .stl, .3mf or .obj part, or a .json project file.`,
       detail: useStore.getState().originalMesh || useStore.getState().sphereMode ? 'The previous model is still loaded.' : undefined,
     });
   }, [store]);

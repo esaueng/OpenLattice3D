@@ -6,7 +6,7 @@ A browser-based tool for generating 3D-printable lattice structures inside arbit
 
 ## Main Features
 
-- Import binary or ASCII STL, 3MF (declared units converted to millimetres, components and build transforms applied), or OBJ meshes, or start from a printable procedural sample shape.
+- Import STEP parts straight from CAD, binary or ASCII STL, 3MF (declared units converted to millimetres, components and build transforms applied), or OBJ meshes, or start from a printable procedural sample shape.
 - Generate twelve TPMS, strut, and stochastic lattice families with adjustable cell size, skin, feature, drainage-hole, and detail settings.
 - See the inside as you work: the part is drawn cut open, and a live draft follows every change.
 - Keep work local: generation and validation run in browser Web Workers, and projects can be saved and restored as JSON.
@@ -132,9 +132,10 @@ lattice you can check and export. On a phone the panel follows the stage in the 
 
 ### 1. Open a part
 
-- **Open a part**: load an STL (binary or ASCII), 3MF, or OBJ file, from the picker or by
-  dropping it onto the page. 3MF files declare their unit, which is converted to millimetres
-  explicitly. STL and OBJ carry no units, so a part under 5 mm or over 1 m across gets a prompt
+- **Open a part**: load a STEP, STL (binary or ASCII), 3MF, or OBJ file, from the picker or by
+  dropping it onto the page. STEP and 3MF files declare their unit, which is converted to
+  millimetres explicitly. A STEP part's curved faces become triangles to about 0.02 mm, and the
+  bodies of an assembly are merged into one part. STL and OBJ carry no units, so a part under 5 mm or over 1 m across gets a prompt
   to keep it as millimetres or convert (from inches, ×10, ×0.1). Open or non-manifold meshes get
   their face normals recomputed and the panel says so plainly; **Close holes** fills the
   boundary loops so the mesh can be used. Your lattice settings survive a change of part.
@@ -247,6 +248,7 @@ src/
     lattice.ts              # Lattice SDFs + combined shell/core/surface builders
     validation.ts           # Deviation, thickness, manifold, connectivity checks
   workers/
+    step/                   # STEP import: the Remus CAD translator (WebAssembly), copied from its repository
     lattice-worker.ts       # Generation orchestrator, for full runs, drafts and comparison tiles
     lattice-tile-worker.ts  # One marching-cubes tile per message (CPU tiled backend)
     tiled-generation.ts     # Bounded worker fan-out, sparse skipping, deterministic merge
@@ -301,7 +303,7 @@ Optional usage analytics start off. Opt in or withdraw under **OpenLattice3D men
 
 ## Testing
 
-Unit tests cover STL parsing (including malformed and shipped-asset round trips), marching
+Unit tests cover STEP and STL parsing (including malformed and shipped-asset round trips), marching
 cubes, BVH distances, all lattice SDFs and TPMS thickness calibration, topology stress cases,
 escape-hole subtraction, watertight repair, tolerance-bounded simplification, morphology,
 3MF/OBJ packaging, project restoration and seed migration, repeatable geometry hashes,
@@ -323,7 +325,8 @@ Regenerate with: `node scripts/generate-test-assets.mjs`
 
 ## License
 
-Apache-2.0. See [LICENSE](./LICENSE).
+Apache-2.0. See [LICENSE](./LICENSE). STEP import uses [Remus](https://github.com/esaueng/remus)
+(Apache-2.0); its license and notices are in `public/licenses/remus/` and served with the app.
 
 ### Public liveness endpoint
 
