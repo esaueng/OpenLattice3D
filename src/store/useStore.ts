@@ -55,6 +55,12 @@ export interface ImportNotice {
   scalePrompt?: boolean;
 }
 
+export interface ReadingPart {
+  fileName: string;
+  /** The import that is reading it. */
+  epoch: number;
+}
+
 /** Fields the polygon surface types (hexagon, triangle) overwrite when selected. */
 const POLYGON_OVERRIDE_KEYS = [
   'cellSize', 'surfaceDepth', 'strutDiameter', 'shellThickness', 'minFeatureSize', 'toleranceMm',
@@ -486,6 +492,8 @@ interface AppState {
   /** Inputs the current resultMesh was generated from; null when no result. */
   resultSnapshot: GenerationSnapshot | null;
   importNotice: ImportNotice | null;
+  /** The STEP part being read, shown in place of the last import's message. */
+  readingPart: ReadingPart | null;
   /** 0..1 while the validation worker runs, null otherwise. */
   validationProgress: number | null;
   /** Draw the validation's thin-feature samples over the result. */
@@ -551,6 +559,7 @@ interface AppState {
   setGenerationError: (message: string | null) => void;
   setResultMesh: (result: MarchingCubesResult | null, snapshot?: GenerationSnapshot | null) => void;
   setImportNotice: (notice: ImportNotice | null) => void;
+  setReadingPart: (part: ReadingPart | null) => void;
   setValidationProgress: (progress: number | null) => void;
   setShowThinFeatures: (show: boolean) => void;
   pinCurrentResult: () => void;
@@ -612,6 +621,7 @@ export const useStore = create<AppState>((set, get) => ({
   resultMesh: null,
   resultSnapshot: null,
   importNotice: null,
+  readingPart: null,
   validationProgress: null,
   showThinFeatures: false,
   pinnedRun: null,
@@ -935,6 +945,8 @@ export const useStore = create<AppState>((set, get) => ({
   setValidation: (validation) => set({ validation, validationProgress: null }),
 
   setImportNotice: (notice) => set({ importNotice: notice }),
+
+  setReadingPart: (part) => set({ readingPart: part }),
 
   setValidationProgress: (progress) => set({ validationProgress: progress }),
 

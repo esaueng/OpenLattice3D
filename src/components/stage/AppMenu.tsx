@@ -122,6 +122,7 @@ function MenuContents({ intake, close, onShowLog }: {
         <button type="button" onClick={run(onShowLog)}>Run log</button>
         <a href="https://form.esauengineering.com/feedback-openlattice3d" target="_blank" rel="noreferrer">Send feedback</a>
         <a href="https://github.com/esaueng/OpenLattice3D" target="_blank" rel="noreferrer">Source on GitHub</a>
+        <a href="/licenses.txt" target="_blank" rel="noreferrer">Licenses</a>
         <a href="https://ko-fi.com/esau" target="_blank" rel="noreferrer">Buy me a coffee</a>
       </MenuGroup>
     </>

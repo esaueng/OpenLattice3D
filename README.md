@@ -326,7 +326,7 @@ Regenerate with: `node scripts/generate-test-assets.mjs`
 ## License
 
 Apache-2.0. See [LICENSE](./LICENSE). STEP import uses [Remus](https://github.com/esaueng/remus)
-(Apache-2.0); its notices are in `src/workers/step/remus/`.
+(Apache-2.0); its license and notices are in `public/licenses/remus/` and served with the app.
 
 ### Public liveness endpoint
 

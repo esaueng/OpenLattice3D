@@ -91,7 +91,7 @@ and the smoke workflow is disabled by default (see
   with any `kernel/` change; CI rebuilds it and compares bytes.
 - `src/workers/step/` — STEP import: `step-reader.ts` over a copy of the Remus file
   translator in `remus/` (WebAssembly, fetched only when a STEP file is opened).
-  Never edit `remus/`; replace it with `npm run update:remus`.
+  Never edit `remus/` or `public/licenses/remus/`; replace them with `npm run update:remus`.
 - `src/hooks/generation-worker-controller.ts` — worker session lifecycle;
   malformed, stale, and post-cancel results are rejected by session id.
   `generation-engine.ts` keeps the generation worker alive between runs.

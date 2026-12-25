@@ -22,7 +22,7 @@ export async function copiedTranslator() {
   const { commit, sha256: recorded } = JSON.parse(new TextDecoder().decode(read('../remus/SOURCE.json'))) as { commit: string; sha256: Record<string, string> };
   const actual: Record<string, string> = {};
   for (const name of Object.keys(recorded)) {
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', read(`../remus/${name}`)));
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', read(`../../../../${name}`)));
     actual[name] = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
   }
   return { commit, recorded, actual };

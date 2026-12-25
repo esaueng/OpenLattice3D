@@ -12,6 +12,14 @@ import * as remus from './remus/remus_wasm_io_bg.js';
  */
 export const STEP_TOLERANCE_MM = 0.02;
 
+/**
+ * Every part is meshed this much more coarsely first. Triangles grow no faster
+ * than the tolerance shrinks (8 times measured 8 to 9 times as many), so that
+ * tells whether the fine mesh fits the triangle limit before it is made.
+ */
+const ROUGH_TOLERANCE_MM = 8 * STEP_TOLERANCE_MM;
+const FINE_GROWTH = 10;
+
 const SIGNATURE = 'ISO-10303-21';
 const OTHER_FORMATS = 'Try exporting it again, or export an STL or 3MF instead.';
 
@@ -19,6 +27,8 @@ export interface StepPart {
   mesh: TriangleMesh;
   /** Solid bodies in the file, each placed where its assembly puts it. */
   bodies: number;
+  /** How closely the triangles follow the CAD surfaces: coarser for a very large or detailed part. */
+  toleranceMm: number;
   /** The file also holds surfaces that enclose nothing; they are left out. */
   hasSurfaces: boolean;
 }
@@ -78,6 +88,8 @@ function attempt<T>(call: () => T): T {
   }
 }
 
+const triangleCount = (binaryStl: Uint8Array) => (binaryStl.byteLength - 84) / 50;
+
 /**
  * Read every solid body of a STEP file into one mesh. The reader converts the
  * file's own length unit to millimetres and refuses a file that names none.
@@ -90,23 +102,35 @@ export async function readStep(bytes: Uint8Array, limits: ImportLimits = DEFAULT
   // No byte limit here: re-encoding may add to a size that has passed the check above.
   const solids = attempt(() => reader.importStepStructure(utf8, undefined, limits.maxStepEntities));
   const { solidCount } = JSON.parse(solids.report) as { solidCount: number };
-  const hasSurfaces = text.includes('SHELL_BASED_SURFACE_MODEL');
+  const hasSurfaces = /\bSHELL_BASED_SURFACE_MODEL\s*\(/.test(text);
   if (solidCount === 0) {
     throw new Error(hasSurfaces
       ? 'It holds surfaces but no solid body. Join them into a closed solid in your CAD program first.'
       : `It holds no solid body. ${OTHER_FORMATS}`);
   }
 
-  const stl = attempt(() => reader.exportStl(solids.solids, STEP_TOLERANCE_MM));
-  const triangles = (stl.byteLength - 84) / 50;
-  if (triangles > limits.maxTriangles) {
+  const bodies = solids.solids;
+  let toleranceMm = ROUGH_TOLERANCE_MM;
+  let stl = attempt(() => reader.exportStl(bodies, toleranceMm));
+  const rough = triangleCount(stl);
+  if (rough > limits.maxTriangles) {
     throw new Error(
-      `It needs ${triangles.toLocaleString('en-US')} triangles, exceeding the ${limits.maxTriangles.toLocaleString('en-US')} triangle import limit. Export a coarser STL or 3MF instead.`,
+      `It needs ${rough.toLocaleString('en-US')} triangles, exceeding the ${limits.maxTriangles.toLocaleString('en-US')} triangle import limit. Export a coarser STL or 3MF instead.`,
     );
+  }
+  if (rough * FINE_GROWTH <= limits.maxTriangles) {
+    try {
+      stl = reader.exportStl(bodies, STEP_TOLERANCE_MM);
+      toleranceMm = STEP_TOLERANCE_MM;
+    } catch {
+      // The reader also limits the work on one face, which a very large curved
+      // face passes at this tolerance. The rough mesh is complete, so it stands.
+    }
   }
   return {
     mesh: parseSTL(stl.buffer as ArrayBuffer, { ...limits, maxStlBytes: stl.byteLength }),
     bodies: solidCount,
+    toleranceMm,
     hasSurfaces,
   };
 }

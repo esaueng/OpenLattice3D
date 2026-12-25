@@ -1,4 +1,4 @@
-import { parseSTL, type TriangleMesh } from '../geometry/stl-parser';
+import { hasBinarySTLSize, parseSTL, type TriangleMesh } from '../geometry/stl-parser';
 import { parse3MF } from '../geometry/three-mf-parser';
 import { parseOBJ } from '../geometry/obj-parser';
 import { hasZipSignature } from '../geometry/zip-reader';
@@ -54,11 +54,13 @@ const UNIT_NAMES: Record<string, string> = {
 /**
  * Which parser to use: the extension proposes, the content decides when it is
  * unambiguous. A ZIP signature (`PK\x03\x04`) can only be a 3MF package here,
- * and only STEP files open with their standard's number.
+ * and only STEP files open with their standard's number, unless the rest is a
+ * binary STL with that text in its header.
  */
 export function detectMeshFormat(bytes: Uint8Array, byExtension: MeshFileFormat): MeshFileFormat {
   if (hasZipSignature(bytes)) return '3mf';
-  return hasStepSignature(bytes) ? 'step' : byExtension;
+  if (hasStepSignature(bytes) && !hasBinarySTLSize(bytes)) return 'step';
+  return byExtension;
 }
 
 /** The same import preparation as the UI used, without touching application state. */
@@ -167,16 +169,21 @@ export async function prepareMeshFile(buffer: ArrayBuffer, fileName: string, byE
 
 async function prepareStep(bytes: Uint8Array, fileName: string, notes: string[]): Promise<MeshIntake> {
   const part = await readStep(bytes);
-  notes.push(`STEP bodies: ${part.bodies}. Curved faces became triangles to about ${STEP_TOLERANCE_MM} mm.`);
+  notes.push(`STEP bodies: ${part.bodies}. Curved faces became triangles to about ${part.toleranceMm} mm.`);
+  const cautions: string[] = [];
+  if (part.toleranceMm > STEP_TOLERANCE_MM) {
+    cautions.push(`This part is very large or detailed, so its curved faces are approximated to about ${part.toleranceMm} mm.`);
+  }
+  if (part.bodies > 1) {
+    cautions.push(`The file holds ${part.bodies} bodies, merged into one part. Where bodies touch or overlap, the lattice will have gaps; join them in your CAD program first.`);
+  }
   return prepareMesh({
     format: 'step',
     mesh: part.mesh,
     units: { kind: 'converted' },
     notes,
     warnings: part.hasSurfaces ? ['The file also holds surfaces that enclose no solid; they were left out.'] : [],
-    caution: part.bodies > 1
-      ? `The file holds ${part.bodies} bodies, merged into one part. Where bodies touch or overlap, the lattice will have gaps; join them in your CAD program first.`
-      : undefined,
+    caution: cautions.join(' ') || undefined,
   }, fileName);
 }
 

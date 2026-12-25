@@ -314,38 +314,46 @@ describe('STEP intake', () => {
   const notice = () => useStore.getState().importNotice;
   beforeEach(() => { serveTranslator(); });
 
+  const reading = () => useStore.getState().readingPart?.fileName ?? null;
+
   it('says it is reading, then what came of it', async () => {
     const intake = controls();
     const importing = intake.importFile(stepFile('plate.step'));
-    expect(notice()).toMatchObject({ level: 'info', message: expect.stringContaining('Reading plate.step') });
+    expect(reading()).toBe('plate.step');
     await importing;
+    expect(reading()).toBeNull();
     expect(useStore.getState()).toMatchObject({ meshFileName: 'plate.step', meshInfo: { isWatertight: true } });
     expect(notice()?.message).toContain('Imported plate.step');
 
     await intake.importFile(stepFile('broken.step', boredPlate().slice(0, 5000)));
+    expect(reading()).toBeNull();
     expect(useStore.getState().meshFileName).toBe('plate.step');
     expect(notice()).toMatchObject({ level: 'error', detail: 'The previous model is still loaded.' });
   });
 
-  it('puts the previous message back when the part is held for confirmation', async () => {
+  it('keeps the last message when a second part, opened while the first is read, is held for confirmation', async () => {
     const intake = controls();
-    await intake.importFile(stepFile('first.step'));
-    const first = notice();
+    await intake.importFile(stepFile('current.step'));
+    const current = notice();
     useStore.getState().markFaces([0], 'keep_in');
-    await intake.importFile(stepFile('second.step'));
+    const first = intake.importFile(stepFile('first.step'));
+    const second = intake.importFile(stepFile('second.step'));
+    expect(reading()).toBe('second.step');
+    await Promise.all([first, second]);
     expect(usePendingReplacement.getState().pending).toMatchObject({ kind: 'mesh', fileName: 'second.step' });
-    expect(notice()).toBe(first);
+    expect(reading()).toBeNull();
+    expect(notice()).toBe(current);
     intake.confirmReplacement();
     expect(notice()?.message).toContain('Imported second.step');
   });
 
-  it('leaves no reading message behind when another part takes over', async () => {
+  it('stops saying it is reading once another part takes over', async () => {
     const intake = controls();
     const importing = intake.importFile(stepFile('slow.step'));
-    useStore.getState().cancelModelIntake(useStore.getState().modelIntakeEpoch);
+    intake.loadSample('cube');
     await importing;
-    expect(notice()).toBeNull();
-    expect(useStore.getState().originalMesh).toBeNull();
+    expect(reading()).toBeNull();
+    expect(useStore.getState()).toMatchObject({ sampleShape: 'cube', originalMesh: null });
   });
 });
 

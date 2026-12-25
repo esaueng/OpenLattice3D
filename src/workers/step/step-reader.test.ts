@@ -31,13 +31,13 @@ describe('STEP reader', () => {
   it('ships the translator as Remus published it', async () => {
     const { commit, recorded, actual } = await copiedTranslator();
     expect(commit).toMatch(/^[0-9a-f]{40}$/);
-    expect(Object.keys(recorded)).toContain('remus_wasm_io_bg.wasm');
+    expect(Object.keys(recorded)).toContain('src/workers/step/remus/remus_wasm_io_bg.wasm');
     expect(actual).toEqual(recorded);
   });
 
   it('makes a closed mesh of a CAD part, within the tolerance of its curved faces', async () => {
-    const { mesh, bodies, hasSurfaces } = await readStep(boredPlate());
-    expect({ bodies, hasSurfaces }).toEqual({ bodies: 1, hasSurfaces: false });
+    const { mesh, ...facts } = await readStep(boredPlate());
+    expect(facts).toEqual({ bodies: 1, hasSurfaces: false, toleranceMm: STEP_TOLERANCE_MM });
     expect(size(mesh.positions)).toEqual([40, 24, 10]);
     expect(analyzeMesh(mesh)).toMatchObject({ isWatertight: true, isManifold: true });
     // The bore's facets are chords of a 5 mm circle: they may only cut into it by the tolerance.
@@ -72,6 +72,8 @@ describe('STEP reader', () => {
     await expect(readStep(onlySurfaces)).rejects.toThrow('It holds surfaces but no solid body.');
     const both = edited(boredPlate(), (text) => text.replace(solid, `${solid}\n${surface.replace('#201', '#9001')}`));
     expect(await readStep(both)).toMatchObject({ bodies: 1, hasSurfaces: true });
+    const named = edited(boredPlate(), (text) => text.replace(solid, solid.replace("''", "'SHELL_BASED_SURFACE_MODEL'")));
+    expect(await readStep(named)).toMatchObject({ bodies: 1, hasSurfaces: false });
     const neither = edited(boredPlate(), () => 'ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n');
     await expect(readStep(neither)).rejects.toThrow('It holds no solid body.');
   });
@@ -87,7 +89,32 @@ describe('STEP reader', () => {
     const limited = (limits: Partial<typeof DEFAULT_IMPORT_LIMITS>) => readStep(boredPlate(), { ...DEFAULT_IMPORT_LIMITS, ...limits });
     await expect(limited({ maxStepBytes: 100 })).rejects.toThrow('import limit');
     await expect(limited({ maxStepEntities: 10 })).rejects.toThrow('import limit');
+    const mesher = vi.spyOn(RemusIo.prototype, 'exportStl');
     await expect(limited({ maxTriangles: 20 })).rejects.toThrow(/needs \d+ triangles, exceeding the 20 triangle import limit/);
+    expect(mesher).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a coarser mesh when the fine one might not fit, without making the fine one', async () => {
+    const mesher = vi.spyOn(RemusIo.prototype, 'exportStl');
+    const fine = await readStep(boredPlate());
+    expect(mesher).toHaveBeenCalledTimes(2);
+    mesher.mockClear();
+    const coarse = await readStep(boredPlate(), { ...DEFAULT_IMPORT_LIMITS, maxTriangles: fine.mesh.triCount });
+    expect(mesher).toHaveBeenCalledOnce();
+    expect(coarse.toleranceMm).toBeCloseTo(0.16);
+    expect(coarse.mesh.triCount).toBeLessThan(fine.mesh.triCount);
+    expect(analyzeMesh(coarse.mesh)).toMatchObject({ isWatertight: true, isManifold: true });
+  });
+
+  it('keeps the coarser mesh when the reader refuses the fine one, as it does for a face metres across', async () => {
+    const mesh = RemusIo.prototype.exportStl;
+    vi.spyOn(RemusIo.prototype, 'exportStl').mockImplementation(function (this: RemusIo, bodies, tolerance) {
+      if (tolerance === STEP_TOLERANCE_MM) throw new Error('tessellation grid exceeds the work limit');
+      return mesh.call(this, bodies, tolerance);
+    });
+    const part = await readStep(boredPlate());
+    expect(part.toleranceMm).toBeCloseTo(0.16);
+    expect(analyzeMesh(part.mesh).isWatertight).toBe(true);
   });
 
   it('explains a damaged file, and a reader that crashes on one', async () => {

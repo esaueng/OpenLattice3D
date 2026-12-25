@@ -14,13 +14,19 @@ import { fileURLToPath } from 'node:url';
 
 const REPOSITORY = 'esaueng/remus';
 const PACKAGE = 'crates/wasm-io/pkg';
-const FILES = [
-  'remus_wasm_io_bg.wasm', 'remus_wasm_io_bg.js', 'remus_wasm_io.d.ts',
-  'LICENSE-APACHE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt',
-];
+// Where each file goes. The licences are public files: they are served with the
+// app, because visitors get a copy of the reader.
+const FILES = {
+  'remus_wasm_io_bg.wasm': 'src/workers/step/remus/remus_wasm_io_bg.wasm',
+  'remus_wasm_io_bg.js': 'src/workers/step/remus/remus_wasm_io_bg.js',
+  'remus_wasm_io.d.ts': 'src/workers/step/remus/remus_wasm_io.d.ts',
+  'LICENSE-APACHE': 'public/licenses/remus/LICENSE.txt',
+  NOTICE: 'public/licenses/remus/NOTICE.txt',
+  'THIRD-PARTY-NOTICES.txt': 'public/licenses/remus/THIRD-PARTY-NOTICES.txt',
+};
 
-const target = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/workers/step/remus');
-const record = path.join(target, 'SOURCE.json');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const record = path.join(root, 'src/workers/step/remus/SOURCE.json');
 const commit = process.argv[2] ?? JSON.parse(readFileSync(record, 'utf8')).commit;
 if (!/^[0-9a-f]{40}$/.test(commit)) {
   console.error('Give the full 40-character commit of the Remus package to copy.');
@@ -34,11 +40,11 @@ async function download(name) {
   return Buffer.from(await response.arrayBuffer());
 }
 
-const [manifest, ...contents] = await Promise.all(['package.json', ...FILES].map(download));
+const [manifest, ...contents] = await Promise.all(['package.json', ...Object.keys(FILES)].map(download));
 const sha256 = {};
-FILES.forEach((name, i) => {
-  sha256[name] = createHash('sha256').update(contents[i]).digest('hex');
-  writeFileSync(path.join(target, name), contents[i]);
+Object.values(FILES).forEach((file, i) => {
+  sha256[file] = createHash('sha256').update(contents[i]).digest('hex');
+  writeFileSync(path.join(root, file), contents[i]);
 });
 const { version } = JSON.parse(manifest.toString('utf8'));
 writeFileSync(record, `${JSON.stringify({ repository: `https://github.com/${REPOSITORY}`, path: PACKAGE, commit, version, sha256 }, null, 2)}\n`);

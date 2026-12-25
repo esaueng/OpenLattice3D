@@ -1,0 +1,10 @@
+OpenLattice3D
+Copyright 2026 Esau Engineering
+Apache License 2.0. Source: https://github.com/esaueng/OpenLattice3D
+
+STEP files are opened with the Remus file translators
+(https://github.com/esaueng/remus), Apache License 2.0:
+
+  /licenses/remus/LICENSE.txt               the license
+  /licenses/remus/NOTICE.txt                its notice
+  /licenses/remus/THIRD-PARTY-NOTICES.txt   the software it includes

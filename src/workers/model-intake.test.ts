@@ -9,6 +9,7 @@ import { MeshBVH } from '../geometry/bvh';
 import { createProjectFile } from '../utils/project-file';
 import { DEFAULT_PARAMS } from '../types/project';
 import { isModelIntake } from '../hooks/model-intake-controller';
+import { RemusIo } from './step/remus/remus_wasm_io_bg.js';
 import { assemblyInInches, boredPlate, serveTranslator } from './step/__tests__/step-files';
 
 function cubeFile() {
@@ -160,6 +161,24 @@ describe('worker intake of STEP', () => {
     const assembly = await readModelFile(meshFile('step', 'assembly.stp', assemblyInInches()));
     if (assembly.kind !== 'mesh') throw new Error('expected mesh');
     expect(assembly.notice).toMatchObject({ level: 'warn', scalePrompt: false, detail: expect.stringContaining('5 bodies, merged into one part') });
+  });
+
+  it('says when a part was meshed more coarsely', async () => {
+    const mesh = RemusIo.prototype.exportStl;
+    vi.spyOn(RemusIo.prototype, 'exportStl').mockImplementation(function (this: RemusIo, bodies, tolerance) {
+      if (tolerance < 0.1) throw new Error('tessellation grid exceeds the work limit');
+      return mesh.call(this, bodies, tolerance);
+    });
+    const part = await readModelFile(meshFile('step', 'plate.step', boredPlate()));
+    vi.restoreAllMocks();
+    expect(part.kind === 'mesh' && part.notice).toMatchObject({ level: 'warn', detail: expect.stringContaining('approximated to about 0.16 mm') });
+  });
+
+  it('still reads a binary STL whose free-form header names the STEP standard', async () => {
+    const { buffer } = cubeFile();
+    new Uint8Array(buffer).set(new TextEncoder().encode('ISO-10303-21;'));
+    expect(detectMeshFormat(new Uint8Array(buffer), 'stl')).toBe('stl');
+    expect(await readModelFile(meshFile('stl', 'cube.stl', buffer))).toMatchObject({ kind: 'mesh', format: 'stl', info: { triangleCount: 12 } });
   });
 
   it('recognizes a STEP part under another extension', async () => {

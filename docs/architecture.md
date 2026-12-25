@@ -130,14 +130,18 @@ compiled to WebAssembly.
 - The translator is 5.5 MB (about 1.8 MB compressed) and is fetched only when a
   STEP file is opened. A file is recognized by its first word, whatever its name.
 - Curved faces are meshed with a chord tolerance of 0.02 mm (`STEP_TOLERANCE_MM`),
-  an approximation of the CAD surface. The same file always gives the same triangles.
+  an approximation of the CAD surface. A mesh at 0.16 mm comes first and tells
+  whether the fine one fits the triangle limit; if not, or if the reader refuses
+  the fine one, the 0.16 mm mesh is used and the import message says so. The same
+  file always gives the same triangles.
 - Lengths are converted from the unit the file names. A file that names none is
   refused, not guessed.
 - Every solid body is read, placed by its assembly, into one mesh. More than one
   body is imported with a warning, because surfaces that touch or overlap confuse
   inside and outside. Surfaces that enclose no solid are left out.
 - A saved project embeds the triangles, not the STEP file.
-- `src/workers/step/remus/` is a copy of a published Remus build, never edited here.
+- `src/workers/step/remus/` is a copy of a published Remus build, never edited here;
+  its license and notices are in `public/licenses/remus/`, served with the app.
   `npm run update:remus -- <commit>` replaces it; `SOURCE.json` records the commit
   and checksums, which a unit test compares with the files.
 
