@@ -23,6 +23,20 @@ export interface ClosestResult {
 const LEAF_SIZE = 4;
 
 /**
+ * Squared distances within this factor are equal but for double-precision
+ * rounding; the same as `TIE` in `kernel/src/bvh.rs`. No wider: near a wedge
+ * thinner than about its square root a tied triangle can give the wrong side.
+ */
+const TIE = 1 + 1e-9;
+
+/**
+ * The most two distances can differ through the float32 edges they are
+ * measured from, as a fraction of the longest edge: each corner moves by up to
+ * sqrt(3) * 2^-24 of it, twice over along an edge, for both triangles.
+ */
+const EDGE_ROUNDING = 5e-7;
+
+/**
  * Every array a MeshBVH queries, so another thread can rebuild a read-only
  * instance without recomputing the tree or the pseudonormal tables. All
  * arrays use 4-byte elements; see `packSerializedMeshBVH` in
@@ -382,6 +396,16 @@ function aabbDistSq(
   return dSq;
 }
 
+function longestEdgeOf(...tables: Float32Array[]): number {
+  let longestSq = 0;
+  for (const edges of tables) {
+    for (let i = 0; i < edges.length; i += 3) {
+      longestSq = Math.max(longestSq, edges[i] ** 2 + edges[i + 1] ** 2 + edges[i + 2] ** 2);
+    }
+  }
+  return Math.sqrt(longestSq);
+}
+
 /**
  * Closest point on triangle (Ericson, Real-Time Collision Detection 5.1.5).
  * Writes the point to out[0..2] and its barycentric weights for B and C to
@@ -392,10 +416,10 @@ function closestPointOnTriangleSq(
   py: number,
   pz: number,
   triIndex: number,
-  triA: Float32Array,
-  triAB: Float32Array,
-  triAC: Float32Array,
-  triBC: Float32Array,
+  triA: Float32Array | Float64Array,
+  triAB: Float32Array | Float64Array,
+  triAC: Float32Array | Float64Array,
+  triBC: Float32Array | Float64Array,
   out: Float64Array
 ): number {
   const o = triIndex * 3;
@@ -509,7 +533,17 @@ function closestPointOnTriangleSq(
   return dx * dx + dy * dy + dz * dz;
 }
 
-export class MeshBVH {
+/** What a field needs to know about an imported mesh. Distances are in mm. */
+export interface MeshDistance {
+  /** Negative inside, positive outside. */
+  signedDistance(p: Vec3): number;
+  closestDistance(x: number, y: number, z: number): number;
+  /** Distances to some of the triangles only, or null if none of them exist. */
+  subset(triangleIndices: Iterable<number>): Pick<MeshDistance, 'closestDistance'> | null;
+  getBounds(): { min: Vec3; max: Vec3 };
+}
+
+export class MeshBVH implements MeshDistance {
   private positions: Float32Array;
   private normals: Float32Array;
   public triCount: number;
@@ -530,6 +564,14 @@ export class MeshBVH {
   private bestScratch = new Float64Array(5);
   private bestTri = -1;
   private featureNormalScratch = new Float64Array(3);
+  /** Distances closer than this, in mm, might be equal but for the float32 edges. */
+  private rounding: number;
+  /** One triangle's corner and edges in double precision, and its closest point. */
+  private exactA = new Float64Array(3);
+  private exactAB = new Float64Array(3);
+  private exactAC = new Float64Array(3);
+  private exactBC = new Float64Array(3);
+  private exactScratch = new Float64Array(5);
   private cornerScratch = new Int32Array(4);
   /** Built on the first signedDistance() call; unsigned queries never pay for it. */
   private pseudonormals: Pseudonormals | null = null;
@@ -556,6 +598,7 @@ export class MeshBVH {
       this.triAB = restored.triAB;
       this.triAC = restored.triAC;
       this.triBC = restored.triBC;
+      this.rounding = EDGE_ROUNDING * longestEdgeOf(this.triAB, this.triAC, this.triBC);
       this.pseudonormals = {
         triVertex: restored.triVertex,
         triEdge: restored.triEdge,
@@ -601,6 +644,7 @@ export class MeshBVH {
       centroids[to + 1] = (ay + by + cy) / 3;
       centroids[to + 2] = (az + bz + cz) / 3;
     }
+    this.rounding = EDGE_ROUNDING * longestEdgeOf(this.triAB, this.triAC, this.triBC);
 
     const nodeMin: number[] = [];
     const nodeMax: number[] = [];
@@ -768,18 +812,28 @@ export class MeshBVH {
   /**
    * Allocation-free nearest-triangle search. Returns the squared distance and
    * leaves the closest point and its barycentrics in bestScratch and the
-   * triangle in bestTri.
+   * triangle in bestTri. Of the triangles that tie with the nearest (TIE) that
+   * is the one with the lowest index, in whatever order they are visited, here
+   * and in the kernel: on an open mesh the choice can decide the sign. The
+   * float32 edges are too coarse to tell which ones tie, so triangles they
+   * cannot separate are compared from their exact corners.
    */
   private nearest(px: number, py: number, pz: number): number {
     let bestDistSq = Infinity;
     let bestTri = -1;
+    // Squared distances between these two might be a tie with the best.
+    let below = Infinity;
+    let above = Infinity;
+    // From exact corners, once needed: the best triangle's distance, and the least.
+    let bestExact = -1;
+    let leastExact = -1;
     const best = this.bestScratch;
     let stackSize = 0;
     this.stack[stackSize++] = 0;
 
     while (stackSize > 0) {
       const node = this.stack[--stackSize];
-      if (aabbDistSq(px, py, pz, node, this.nodeMin, this.nodeMax) >= bestDistSq) continue;
+      if (aabbDistSq(px, py, pz, node, this.nodeMin, this.nodeMax) > above) continue;
 
       const leafCount = this.count[node];
       const first = this.leftFirst[node];
@@ -797,10 +851,26 @@ export class MeshBVH {
             this.triBC,
             this.closestScratch
           );
-          if (dSq < bestDistSq) {
-            bestDistSq = dSq;
+          if (!(dSq <= above)) continue;
+          let nearer = dSq < below;
+          if (nearer) {
+            bestExact = -1;
+          } else {
+            if (bestExact < 0) bestExact = leastExact = this.exactDistanceSq(px, py, pz, bestTri);
+            const exact = this.exactDistanceSq(px, py, pz, triIndex);
+            nearer = exact * TIE < leastExact || (exact <= leastExact * TIE && triIndex < bestTri);
+            if (nearer) bestExact = exact;
+            if (exact < leastExact) leastExact = exact;
+          }
+          if (nearer) {
             best.set(this.closestScratch);
             bestTri = triIndex;
+          }
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            const distance = Math.sqrt(dSq);
+            below = Math.max(0, distance - this.rounding) ** 2 / TIE;
+            above = (distance + this.rounding) ** 2 * TIE;
           }
         }
       } else {
@@ -809,18 +879,62 @@ export class MeshBVH {
         const leftDist = aabbDistSq(px, py, pz, left, this.nodeMin, this.nodeMax);
         const rightDist = aabbDistSq(px, py, pz, right, this.nodeMin, this.nodeMax);
         if (leftDist < rightDist) {
-          if (rightDist < bestDistSq) this.stack[stackSize++] = right;
-          if (leftDist < bestDistSq) this.stack[stackSize++] = left;
+          if (rightDist <= above) this.stack[stackSize++] = right;
+          if (leftDist <= above) this.stack[stackSize++] = left;
         } else {
-          if (leftDist < bestDistSq) this.stack[stackSize++] = left;
-          if (rightDist < bestDistSq) this.stack[stackSize++] = right;
+          if (leftDist <= above) this.stack[stackSize++] = left;
+          if (rightDist <= above) this.stack[stackSize++] = right;
         }
       }
     }
 
+    // The least distance can move away from the triangle kept. No tied triangle
+    // has a lower index than that one, so if it still ties it is the answer.
+    if (bestExact >= 0 && bestExact > leastExact * TIE) {
+      bestTri = this.lowestWithin(px, py, pz, leastExact * TIE);
+      closestPointOnTriangleSq(px, py, pz, bestTri, this.triA, this.triAB, this.triAC, this.triBC, best);
+    }
     if (bestTri < 0) best.fill(0); // Non-finite query point.
     this.bestTri = bestTri;
     return bestDistSq;
+  }
+
+  /** The lowest index among the triangles whose exact squared distance is at most `limit`, which one must meet. */
+  private lowestWithin(px: number, py: number, pz: number, limit: number): number {
+    let lowest = this.triCount;
+    let stackSize = 0;
+    this.stack[stackSize++] = 0;
+    while (stackSize > 0) {
+      const node = this.stack[--stackSize];
+      if (aabbDistSq(px, py, pz, node, this.nodeMin, this.nodeMax) > limit * TIE) continue;
+      const first = this.leftFirst[node];
+      const leafCount = this.count[node];
+      if (leafCount === 0) {
+        this.stack[stackSize++] = first;
+        this.stack[stackSize++] = first + 1;
+      }
+      for (let i = first; i < first + leafCount; i++) {
+        const triIndex = this.triIndices[i];
+        if (triIndex < lowest && this.exactDistanceSq(px, py, pz, triIndex) <= limit) lowest = triIndex;
+      }
+    }
+    return lowest;
+  }
+
+  /** Squared distance to a triangle from its exact corners, as the kernel measures it. */
+  private exactDistanceSq(px: number, py: number, pz: number, triIndex: number): number {
+    const { positions, exactA, exactAB, exactAC, exactBC } = this;
+    const o = triIndex * 9;
+    for (let axis = 0; axis < 3; axis++) {
+      const a = positions[o + axis];
+      const b = positions[o + 3 + axis];
+      const c = positions[o + 6 + axis];
+      exactA[axis] = a;
+      exactAB[axis] = b - a;
+      exactAC[axis] = c - a;
+      exactBC[axis] = c - b;
+    }
+    return closestPointOnTriangleSq(px, py, pz, 0, exactA, exactAB, exactAC, exactBC, this.exactScratch);
   }
 
   /** Allocation-free unsigned distance to the nearest triangle. */

@@ -149,3 +149,44 @@ export function findConnectedComponents(topology: EdgeTopology): number[][] {
   }
   return components;
 }
+
+/** What validation needs to know about a mesh's connectivity. */
+export interface MeshCensus {
+  boundaryEdges: number;
+  nonManifoldEdges: number;
+  /** Signed volume in mm³ of each edge-connected component: negative for an enclosed void. */
+  volumes: ArrayLike<number>;
+  /** Whether each of those components has a boundary edge, so that its volume means little. */
+  open: readonly boolean[];
+}
+
+/**
+ * Signed volume enclosed by a set of triangles (divergence theorem). Measured
+ * from the set's own first corner, so that rounding does not grow with the
+ * distance from the origin, and in index order, as the kernel does.
+ */
+function signedVolumeOf(positions: Float32Array, triangles: number[]): number {
+  const ordered = [...triangles].sort((a, b) => a - b);
+  const [x, y, z] = positions.subarray(ordered[0] * 9, ordered[0] * 9 + 3);
+  let volume = 0;
+  for (const triangle of ordered) {
+    const o = triangle * 9;
+    const ax = positions[o] - x, ay = positions[o + 1] - y, az = positions[o + 2] - z;
+    const bx = positions[o + 3] - x, by = positions[o + 4] - y, bz = positions[o + 5] - z;
+    const cx = positions[o + 6] - x, cy = positions[o + 7] - y, cz = positions[o + 8] - z;
+    volume += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
+  }
+  return volume / 6;
+}
+
+export function measureCensus(positions: Float32Array, triCount: number): MeshCensus {
+  const topology = buildEdgeTopology(positions, triCount);
+  const components = findConnectedComponents(topology);
+  const atBoundary = new Uint8Array(triCount);
+  for (const triangles of topology.edgeTriangleLists) if (triangles.length === 1) atBoundary[triangles[0]] = 1;
+  return {
+    ...countEdgeDefects(topology),
+    volumes: components.map((triangles) => signedVolumeOf(positions, triangles)),
+    open: components.map((triangles) => triangles.some((triangle) => atBoundary[triangle] === 1)),
+  };
+}

@@ -1,9 +1,9 @@
 // Validation: check deviation, thickness, manifoldness, disconnected pieces
 import type { Vec3 } from './vec3';
-import type { MeshBVH } from './bvh';
+import type { MeshDistance } from './bvh';
 import type { BoundingBox, LatticeParams, ValidationResult, ValidationWarning, ValidationWarningCode } from '../types/project';
 import type { MarchingCubesResult } from './marching-cubes';
-import { buildEdgeTopology, countEdgeDefects, findConnectedComponents } from './mesh-topology';
+import { measureCensus, type MeshCensus } from './mesh-topology';
 import { escapeHolesSdf, resolveEscapeHoleCenters, shouldApplyEscapeHoles } from './escape-holes';
 import { effectiveVariant, isPerforatedBand, perforationGeometry } from './perforation';
 import { sampleShapeBounds, sphereSdf, type ObjectSdf } from './sample-shapes';
@@ -15,25 +15,15 @@ import {
 } from './shape-deviation';
 import { measureSurfaceShortfall } from './surface-shortfall';
 
-/** Signed volume enclosed by a set of triangles (divergence theorem). */
-function signedVolumeOf(positions: Float32Array, triangles: number[]): number {
-  let volume = 0;
-  for (const triangle of triangles) {
-    const o = triangle * 9;
-    const ax = positions[o], ay = positions[o + 1], az = positions[o + 2];
-    const bx = positions[o + 3], by = positions[o + 4], bz = positions[o + 5];
-    const cx = positions[o + 6], cy = positions[o + 7], cz = positions[o + 8];
-    volume += (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6;
-  }
-  return volume;
-}
+/** Counts a mesh's edge defects and measures its components. */
+export type CensusFunction = (positions: Float32Array, triCount: number) => MeshCensus;
 
 /**
  * Surface components are not solid bodies: a closed shell around a sheet
  * lattice has one outer skin plus one closed surface per enclosed void
  * network. Classify each component by the volume it encloses instead.
  */
-export function checkTopology(result: MarchingCubesResult): {
+export function checkTopology(result: MarchingCubesResult, census: CensusFunction = measureCensus): {
   manifold: { passed: boolean; details: string };
   disconnected: { passed: boolean; fragmentCount: number; voidCount: number; sliverCount: number };
 } {
@@ -43,9 +33,8 @@ export function checkTopology(result: MarchingCubesResult): {
       disconnected: { passed: false, fragmentCount: 0, voidCount: 0, sliverCount: 0 },
     };
   }
-  const topology = buildEdgeTopology(result.positions, result.triCount);
-
-  const { boundaryEdges, nonManifoldEdges } = countEdgeDefects(topology);
+  const { boundaryEdges, nonManifoldEdges, volumes: measured, open } = census(result.positions, result.triCount);
+  const volumes = Array.from(measured);
   const manifoldPassed = boundaryEdges === 0 && nonManifoldEdges === 0;
   const manifold = {
     passed: manifoldPassed,
@@ -54,21 +43,21 @@ export function checkTopology(result: MarchingCubesResult): {
       : `Non-manifold edges: ${nonManifoldEdges}, boundary edges: ${boundaryEdges}`,
   };
 
-  const components = findConnectedComponents(topology);
-  const volumes = components.map((triangles) => signedVolumeOf(result.positions, triangles));
-  const largest = volumes.reduce((max, volume) => Math.max(max, Math.abs(volume)), 0);
-  // Anything under a millionth of the largest surface's volume is a numerical sliver.
+  // An open surface has no volume to compare with: what it measures depends on where it is measured from.
+  const largest = volumes.reduce((max, volume, component) => (open[component] ? max : Math.max(max, Math.abs(volume))), 0);
+  // A closed surface under a millionth of the largest one's volume is a numerical sliver.
   const threshold = Math.max(1e-9, largest * 1e-6);
   let fragmentCount = 0;
   let voidCount = 0;
   let sliverCount = 0;
-  for (const volume of volumes) {
-    if (volume > threshold) fragmentCount++;
+  volumes.forEach((volume, component) => {
+    // An open surface encloses nothing, whatever volume it measures, but it is there.
+    if (open[component] || volume > threshold) fragmentCount++;
     else if (volume < -threshold) voidCount++;
     else sliverCount++;
-  }
+  });
   // An open mesh has no meaningful enclosed volume; fall back to surface counting.
-  if (!manifoldPassed && fragmentCount === 0) fragmentCount = components.length;
+  if (!manifoldPassed && fragmentCount === 0) fragmentCount = volumes.length;
   return {
     manifold,
     disconnected: { passed: fragmentCount === 1, fragmentCount, voidCount, sliverCount },
@@ -153,7 +142,7 @@ export function unmeasuredOuterDeviation(): OuterDeviationMeasurement {
 /** Check outer deviation: sample points on the result surface and measure distance to original mesh */
 export function checkOuterDeviation(
   result: MarchingCubesResult,
-  originalBvh: MeshBVH,
+  originalBvh: Pick<MeshDistance, 'signedDistance'>,
   tolerance: number,
   sampleCount: number = OUTER_DEVIATION_SAMPLE_COUNT
 ): OuterDeviationMeasurement {
@@ -444,10 +433,11 @@ export function runValidation(
   result: MarchingCubesResult,
   sdf: (x: number, y: number, z: number) => number,
   params: LatticeParams,
-  originalBvh: MeshBVH | null,
+  originalBvh: Pick<MeshDistance, 'signedDistance' | 'getBounds'> | null,
   sphereRadius: number | null,
   /** Points on the original mesh's surface; without them only outward deviation is measured. */
   referencePoints: Float64Array | null = null,
+  census?: CensusFunction,
 ): ValidationResult {
   // Outer deviation. Without a reference there is nothing to measure against:
   // report it as unmeasured (sampled 0, failing), never as a 0 mm pass.
@@ -476,7 +466,7 @@ export function runValidation(
     sdf, result, params.minFeatureSize, undefined, undefined, perforatedFaces(objectSdf, objectBounds, params),
   );
 
-  const { manifold, disconnected } = checkTopology(result);
+  const { manifold, disconnected } = checkTopology(result, census);
   const warnings = [
     ...unmeasuredWarnings(outerDeviation, minThickness, sphereRadius !== null || Boolean(originalBvh)),
     ...topologyWarnings(disconnected, params),

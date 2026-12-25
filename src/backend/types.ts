@@ -4,7 +4,7 @@ import type { MarchingCubesResult } from '../geometry/marching-cubes';
 import type { Vec3 } from '../geometry/vec3';
 import type { LatticeParams, SampleShape } from '../types/project';
 
-export type GenerationBackendId = 'cpu-single' | 'cpu-tiled' | 'webgpu-mc';
+export type GenerationBackendId = 'cpu-single' | 'cpu-tiled' | 'wasm-tiled' | 'webgpu-mc';
 
 /** Deterministic, self-contained generation job used by parity and benchmark runs. */
 export interface BackendFixture {

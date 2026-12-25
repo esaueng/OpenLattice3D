@@ -3,7 +3,7 @@
 // Strut: BCC, Octet Truss, Diamond
 // Stochastic: Voronoi Foam, Spinodal Decomposition
 import type { Vec3 } from './vec3';
-import type { MeshBVH } from './bvh';
+import type { MeshDistance } from './bvh';
 import type { GridSdfSampler } from './marching-cubes';
 import type { LatticeParams, LatticeType, SampleShape } from '../types/project';
 import type { BoundingBox } from '../types/project';
@@ -1205,7 +1205,7 @@ function attachTpmsGridSampler(
 // ═══════════════════════════════════════════════════════════
 
 export interface LatticeSdfOptions {
-  bvh: MeshBVH;
+  bvh: MeshDistance;
   params: LatticeParams;
   generationSeed?: number;
   keepOutTris?: Set<number>;
@@ -1218,7 +1218,7 @@ export interface LatticeSdfOptions {
  * process-safe surface skin. Smooth unions keep region borders continuous.
  */
 function buildConstraintApplier(
-  bvh: MeshBVH,
+  bvh: MeshDistance,
   params: LatticeParams,
   keepOutTris: Set<number> | undefined,
   keepInTris: Set<number> | undefined,

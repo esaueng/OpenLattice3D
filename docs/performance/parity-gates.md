@@ -9,7 +9,8 @@ gates live in `src/backend/` and run in Node without a browser.
 
 `npm test` includes `src/backend/parity.test.ts`, which runs every fixture in
 `src/backend/fixtures.ts` on the `cpu-single` reference and each candidate
-backend, then compares the results with `compareBackendResults`:
+backend (`cpu-tiled` and `wasm-tiled`), then compares the results with
+`compareBackendResults`:
 
 - triangle count within 1% (exact when the reference is empty);
 - bounding box within one grid cell per axis;
