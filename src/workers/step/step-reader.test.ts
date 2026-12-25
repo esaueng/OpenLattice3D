@@ -78,7 +78,7 @@ describe('STEP reader', () => {
     const both = edited(boredPlate(), (text) => text.replace(solid, `${solid}\n${surface.replace('#201', '#9001')}`));
     expect(await readStep(both)).toMatchObject({ bodies: 1, hasSurfaces: true });
     const named = edited(boredPlate(), (text) => text.replace(solid, solid.replace("''", "'It''s a SHELL_BASED_SURFACE_MODEL (copy)'"))
-      .replace('DATA;', 'DATA;\n/* SHELL_BASED_SURFACE_MODEL (none) */'));
+      .replace('DATA;', 'DATA;\n/* SHELL_BASED_SURFACE_MODEL (none) */\n#9001 = !CUSTOM(.SHELL_BASED_SURFACE_MODEL.);'));
     expect(await readStep(named)).toMatchObject({ bodies: 1, hasSurfaces: false });
     const neither = edited(boredPlate(), () => 'ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n');
     await expect(readStep(neither)).rejects.toThrow('It holds no solid body.');

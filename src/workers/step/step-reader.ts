@@ -100,8 +100,8 @@ function attempt<T>(call: () => T): T {
 function holdsSurfaces(text: string): boolean {
   const entity = 'SHELL_BASED_SURFACE_MODEL';
   if (!text.includes(entity)) return false;
-  for (const [token] of text.matchAll(/'[^']*'|\/\*[^]*?\*\/|\bSHELL_BASED_SURFACE_MODEL\b/g)) {
-    if (token === entity) return true;
+  for (const [token] of text.matchAll(/'[^']*'|\/\*[^]*?\*\/|\bSHELL_BASED_SURFACE_MODEL\s*\(/g)) {
+    if (token.startsWith(entity)) return true;
   }
   return false;
 }

@@ -130,6 +130,8 @@ export const MESH_FORMAT_LABEL: Readonly<Record<MeshFileFormat, string>> = { ste
 export function meshFileByteBudget(format: MeshFileFormat, limits: ImportLimits = DEFAULT_IMPORT_LIMITS): number {
   if (format === '3mf') return limits.maxThreeMfBytes;
   if (format === 'obj') return limits.maxObjBytes;
-  if (format === 'step') return limits.maxStepBytes;
+  // The content decides the format, and a 3MF may come under this name. What turns
+  // out to be STEP is held to maxStepBytes by its reader.
+  if (format === 'step') return Math.max(limits.maxStepBytes, limits.maxThreeMfBytes);
   return limits.maxStlBytes;
 }

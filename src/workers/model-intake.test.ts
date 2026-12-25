@@ -106,6 +106,28 @@ function meshFile(kind: MeshFileFormat, name: string, buffer: ArrayBuffer | Uint
   return { kind, file: { name, size: bytes.byteLength, arrayBuffer: async () => copy } as File };
 }
 
+/** A 3MF with bytes before its first entry: ZIP offsets are absolute, so shift them all. */
+function largeThreeMf(padding: number): Uint8Array {
+  const bytes = create3MF(generateCubeMesh(10));
+  const source = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const end = bytes.length - 22;
+  const directory = source.getUint32(end + 16, true);
+  // The first local entry stays in front, so the file still opens with a ZIP signature.
+  const firstEntry = 30 + source.getUint16(26, true) + source.getUint16(28, true) + source.getUint32(18, true);
+  const large = new Uint8Array(bytes.length + padding);
+  large.set(bytes.subarray(0, firstEntry));
+  large.set(bytes.subarray(firstEntry), firstEntry + padding);
+  const view = new DataView(large.buffer);
+  view.setUint32(padding + end + 16, directory + padding, true);
+  let entry = directory + padding;
+  for (let i = 0; i < source.getUint16(end + 10, true); i++) {
+    const local = view.getUint32(entry + 42, true);
+    if (local > 0) view.setUint32(entry + 42, local + padding, true);
+    entry += 46 + view.getUint16(entry + 28, true) + view.getUint16(entry + 30, true) + view.getUint16(entry + 32, true);
+  }
+  return large;
+}
+
 function cube3MF(size: number, unit = 'millimeter') {
   const bytes = create3MF(generateCubeMesh(size));
   // The writer always declares millimetres. Rewrite the stored model part's
@@ -183,6 +205,20 @@ describe('worker intake of STEP', () => {
     for (const file of [buffer, padded]) {
       expect(await readModelFile(meshFile('stl', 'cube.stl', file))).toMatchObject({ kind: 'mesh', format: 'stl', info: { triangleCount: 12 } });
     }
+  });
+
+  it('holds a part to the size limit of what it is, not of its name', async () => {
+    const overStepLimit = (bytes: Uint8Array) => {
+      const padded = new Uint8Array(DEFAULT_IMPORT_LIMITS.maxStepBytes + 1).fill(0x20);
+      padded.set(bytes);
+      return padded;
+    };
+    await expect(readModelFile(meshFile('step', 'large.step', overStepLimit(boredPlate())))).rejects.toThrow('STEP data is 32 MiB, exceeding the 32 MiB import limit');
+    // A 3MF of the same size, with an unused entry to fill it, opens under either name.
+    const large = largeThreeMf(DEFAULT_IMPORT_LIMITS.maxStepBytes);
+    expect(large.byteLength).toBeGreaterThan(DEFAULT_IMPORT_LIMITS.maxStepBytes);
+    expect(large.byteLength).toBeLessThanOrEqual(meshFileByteBudget('step'));
+    expect(await readModelFile(meshFile('step', 'cube.step', large))).toMatchObject({ kind: 'mesh', format: '3mf', info: { triangleCount: 12 } });
   });
 
   it('recognizes a STEP part under another extension', async () => {
