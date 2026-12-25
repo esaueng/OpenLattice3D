@@ -61,6 +61,11 @@ npm run build
 npx wrangler deploy
 ```
 
+Workers Builds gives every other branch a public preview URL, posted on its pull
+request. Each uploaded version, production's included, also has a URL of its own.
+All of them are `workers.dev` addresses, from which the Worker never sends
+analytics; versions uploaded before that rule (#137) do not have it.
+
 Before deploying your own copy, change the Worker name and routes in
 `wrangler.jsonc`; do not reuse the public project domains. Authenticate
 Wrangler using your Cloudflare account (for example, `npx wrangler login`) and
