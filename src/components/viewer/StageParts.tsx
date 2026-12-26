@@ -9,7 +9,7 @@ import type { DisplayMesh } from '../../hooks/smooth-normals';
 import type { ViewMode } from '../../store/useStore';
 import type { LatticeParams, SelectionMode } from '../../types/project';
 import { KEEP_IN_COLOR, KEEP_OUT_COLOR } from '../face-colors';
-import { BODY_COLOR, bodyMaterial, CutOpening, setBody, setCut, SOURCE_COLOR, xrayMaterial } from './cut-material';
+import { BODY_COLOR, bodyMaterial, CutOpening, setBody, setCut, SOURCE_COLOR, XRAY_COLOR, xrayMaterial } from './cut-material';
 import { buildDisplayGeometry, useDisplayGeometry, useDisposable } from './display-geometry';
 
 /** Depth at which cavities reach their darkest, as a share of the part's size. */
@@ -25,13 +25,14 @@ function useOpeningPass(material: THREE.ShaderMaterial | null, solid: THREE.Buff
 }
 
 /** The lattice, or the solid part while there is none. */
-export function PartView({ mesh, solid, view, plane, hasLattice, onPlaceHole }: {
+export function PartView({ mesh, solid, view, plane, hasLattice, backdrop, onPlaceHole }: {
   mesh: DisplayMesh;
   /** The part without its lattice; decides where the cut opens it. */
   solid: DisplayMesh;
   view: ViewMode;
   plane: THREE.Plane;
   hasLattice: boolean;
+  backdrop: 'light' | 'dark';
   onPlaceHole?: (point: [number, number, number]) => void;
 }) {
   const invalidate = useThree((state) => state.invalidate);
@@ -47,6 +48,10 @@ export function PartView({ mesh, solid, view, plane, hasLattice, onPlaceHole }: 
     setBody(body, hasLattice ? BODY_COLOR : SOURCE_COLOR, (solidGeometry.boundingSphere?.radius ?? 25) * 2 * SHADE_REACH);
     invalidate();
   }, [body, cutting, hasLattice, invalidate, plane, solidGeometry]);
+  useEffect(() => {
+    (xray.uniforms.uBody.value as THREE.Color).set(XRAY_COLOR[backdrop]);
+    invalidate();
+  }, [backdrop, invalidate, xray]);
   useOpeningPass(body, solidGeometry, cutting ? plane : null);
 
   const placeHole = onPlaceHole && ((event: ThreeEvent<PointerEvent>) => {

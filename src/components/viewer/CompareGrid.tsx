@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { trackDiagnostic } from '../../analytics';
 import { useCompareTiles, type CompareTile } from '../../hooks/useCompareTiles';
+import { useStageBackground } from '../../hooks/useStageBackground';
 import type { GenerationEngine } from '../../hooks/generation-engine';
 import type { DisplayMesh } from '../../hooks/smooth-normals';
 import { useStore } from '../../store/useStore';
@@ -16,15 +17,15 @@ import { TileRenderer } from './tile-renderer';
 
 export function CompareGrid({ engine }: { engine: GenerationEngine }) {
   const tiles = useCompareTiles(engine);
-  const { originalMesh, sampleShape, sphereRadius, clipPlane, viewerBackground, selected, setLatticeType } = useStore(useShallow((s) => ({
+  const { originalMesh, sampleShape, sphereRadius, clipPlane, selected, setLatticeType } = useStore(useShallow((s) => ({
     originalMesh: s.originalMesh,
     sampleShape: s.sampleShape,
     sphereRadius: s.sphereRadius,
     clipPlane: s.clipPlane,
-    viewerBackground: s.viewerBackground,
     selected: s.params.latticeType,
     setLatticeType: s.setLatticeType,
   })));
+  const background = useStageBackground();
   const solidVolume = useSolidVolume();
   const solid = useMemo(
     () => originalMesh ?? (sampleShape ? sampleMesh(sampleShape, sphereRadius) : null),
@@ -60,7 +61,7 @@ export function CompareGrid({ engine }: { engine: GenerationEngine }) {
         for (const { type, result } of tiles) {
           const canvas = canvases.current.get(type);
           if (result?.mesh) meshes.add(result.mesh);
-          if (canvas) draw.draw(canvas, { mesh: result?.mesh ?? null, solid, outline, clip: clipPlane, background: viewerBackground });
+          if (canvas) draw.draw(canvas, { mesh: result?.mesh ?? null, solid, outline, clip: clipPlane, background });
         }
         draw.keep(meshes);
       } catch {
@@ -69,7 +70,7 @@ export function CompareGrid({ engine }: { engine: GenerationEngine }) {
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [clipPlane, failed, outline, size, solid, tiles, viewerBackground]);
+  }, [background, clipPlane, failed, outline, size, solid, tiles]);
 
   const ready = tiles.filter((tile) => tile.current).length;
   return (

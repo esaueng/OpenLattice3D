@@ -2,7 +2,7 @@ import { useModelImport } from '../../hooks/useModelImport';
 import { useStore } from '../../store/useStore';
 import { describeMeshCondition, formatDimensions, formatVolume, modelExtents } from '../../utils/model-summary';
 import { XIcon } from '../icons';
-import { PanelGroup } from './controls';
+import { Fold } from './controls';
 
 /** What the last import had to say, with the unit question when the size looks off. */
 export function ImportNotice() {
@@ -14,11 +14,15 @@ export function ImportNotice() {
   if (reading) {
     return (
       <div className="notice" role="status">
-        <p>Reading {reading.fileName}. The first STEP file also loads the STEP reader, about 2 MB.</p>
+        <p>Reading {reading.fileName}…</p>
       </div>
     );
   }
   if (!notice) return null;
+  // That an import went well shows on the stage; say it to those who cannot see it.
+  if (notice.routine) {
+    return <p className="visually-hidden" role="status">{notice.message}</p>;
+  }
   const tone = notice.level === 'error' ? ' is-bad' : notice.level === 'warn' ? ' is-warn' : '';
   return (
     <div className={`notice is-dismissable${tone}`} role={notice.level === 'error' ? 'alert' : 'status'}>
@@ -63,20 +67,22 @@ export function PartSection() {
   const extents = modelExtents(meshInfo, sampleShape, sphereRadius);
   if (!extents) return null;
   return (
-    <PanelGroup title="Part">
-      <dl className="facts">
-        <dt>{meshInfo ? 'File' : 'Sample'}</dt><dd>{meshFileName}</dd>
-        <dt>Size</dt><dd>{formatDimensions(extents.size)}</dd>
-        <dt>Volume</dt><dd>{formatVolume(extents.volumeMm3)}</dd>
-        {meshInfo && (
-          <>
-            <dt>Triangles</dt><dd>{meshInfo.triangleCount.toLocaleString()}</dd>
-            <dt>Vertices</dt><dd>{meshInfo.vertexCount.toLocaleString()}</dd>
-            <dt>Watertight</dt><dd>{meshInfo.isWatertight ? 'Yes' : 'No'}</dd>
-            <dt>Manifold</dt><dd>{meshInfo.isManifold ? 'Yes' : 'No'}</dd>
-          </>
-        )}
-      </dl>
-    </PanelGroup>
+    <section className="panel-group" aria-label="Part">
+      <Fold label="Part details">
+        <dl className="facts">
+          <dt>{meshInfo ? 'File' : 'Sample'}</dt><dd>{meshFileName}</dd>
+          <dt>Size</dt><dd>{formatDimensions(extents.size)}</dd>
+          <dt>Volume</dt><dd>{formatVolume(extents.volumeMm3)}</dd>
+          {meshInfo && (
+            <>
+              <dt>Triangles</dt><dd>{meshInfo.triangleCount.toLocaleString()}</dd>
+              <dt>Vertices</dt><dd>{meshInfo.vertexCount.toLocaleString()}</dd>
+              <dt>Watertight</dt><dd>{meshInfo.isWatertight ? 'Yes' : 'No'}</dd>
+              <dt>Manifold</dt><dd>{meshInfo.isManifold ? 'Yes' : 'No'}</dd>
+            </>
+          )}
+        </dl>
+      </Fold>
+    </section>
   );
 }

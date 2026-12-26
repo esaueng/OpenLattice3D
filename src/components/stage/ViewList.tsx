@@ -1,12 +1,14 @@
 import { useStore, type ClipAxis, type ViewMode } from '../../store/useStore';
+import { CompareViewIcon, CutViewIcon, WholeViewIcon, XrayViewIcon } from '../icons';
 import { Segmented } from '../panel/controls';
 import { showView } from './show-view';
 
-const VIEWS: readonly { mode: ViewMode; label: string; key: string }[] = [
-  { mode: 'cross_section', label: 'Cut open', key: '1' },
-  { mode: 'lattice', label: 'Whole part', key: '2' },
-  { mode: 'xray', label: 'X-ray', key: '3' },
-];
+const VIEWS = [
+  { mode: 'cross_section', label: 'Cut open', title: 'Cut the part open', key: '1', Icon: CutViewIcon },
+  { mode: 'lattice', label: 'Whole', title: 'Whole part', key: '2', Icon: WholeViewIcon },
+  { mode: 'xray', label: 'X-ray', title: 'See through the walls', key: '3', Icon: XrayViewIcon },
+  { mode: 'compare', label: 'Compare', title: 'This part in all twelve lattices', key: '4', Icon: CompareViewIcon },
+] as const satisfies readonly { mode: ViewMode | 'compare'; [key: string]: unknown }[];
 
 const AXES = [
   { value: 'x', label: 'X' },
@@ -22,20 +24,23 @@ export function ViewList() {
   const cutting = !marking && (comparing || viewMode === 'cross_section');
   return (
     <div className="views" role="group" aria-label="View">
-      {VIEWS.map(({ mode, label, key }) => (
-        <button
-          key={mode}
-          type="button"
-          aria-pressed={!comparing && !marking && viewMode === mode}
-          aria-keyshortcuts={key}
-          onClick={() => showView(mode)}
-        >
-          {label}
-        </button>
-      ))}
-      <button type="button" aria-pressed={comparing} aria-keyshortcuts="4" disabled={generating} onClick={() => showView('compare')}>
-        Compare lattices
-      </button>
+      <div className="view-switch">
+        {VIEWS.map(({ mode, label, title, key, Icon }) => (
+          <button
+            key={mode}
+            type="button"
+            aria-label={mode === 'compare' ? 'Compare lattices' : label}
+            aria-pressed={mode === 'compare' ? comparing : !comparing && !marking && viewMode === mode}
+            aria-keyshortcuts={key}
+            title={`${title} (${key})`}
+            disabled={mode === 'compare' && generating}
+            onClick={() => showView(mode)}
+          >
+            <Icon size={17} strokeWidth={1.8} />
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
       {cutting && <CutDirection />}
     </div>
   );

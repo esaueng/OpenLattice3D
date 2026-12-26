@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { binaryStlCube, generateCoarse, importCube, openWorkspace, panel, partTitle } from './helpers'
+import { binaryStlCube, generateCoarse, importCube, loadSampleSphere, openWorkspace, panel, partTitle } from './helpers'
 
 const FILE_NAME = 'e2e-cube.stl'
 
@@ -26,8 +26,7 @@ test('imports a STEP part and fetches its reader only then', async ({ page }) =>
   const fetched: string[] = []
   page.on('request', (request) => { if (request.url().includes('remus')) fetched.push(request.url()) })
   await openWorkspace(page)
-  await page.getByRole('button', { name: 'Try a sample' }).click()
-  await expect(partTitle(page)).toHaveText('Sphere R=25mm')
+  await loadSampleSphere(page)
   expect(fetched).toEqual([])
 
   // Hold the reader back, as a slow connection would.
@@ -64,7 +63,7 @@ test('imports a binary STL dropped onto the page', async ({ page }) => {
     }
   }, { bytes, name: FILE_NAME })
   // The drop overlay is shown while files hover over the page.
-  await expect(page.getByText('Drop a STEP, STL, 3MF or OBJ to import it')).toBeVisible()
+  await expect(page.getByText('Drop to open')).toBeVisible()
 
   await page.evaluate(({ bytes, name }) => {
     const transfer = new DataTransfer()
@@ -73,6 +72,6 @@ test('imports a binary STL dropped onto the page', async ({ page }) => {
     target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
   }, { bytes, name: FILE_NAME })
 
-  await expect(page.getByText('Drop a STEP, STL, 3MF or OBJ to import it')).toBeHidden()
+  await expect(page.getByText('Drop to open')).toBeHidden()
   await expectCubeImported(page)
 })

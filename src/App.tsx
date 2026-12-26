@@ -6,6 +6,7 @@ import { AppMenu } from './components/stage/AppMenu';
 import { RunLog } from './components/stage/RunLog';
 import { StageNumbers } from './components/stage/StageNumbers';
 import { StageStatus } from './components/stage/StageStatus';
+import { StageTools } from './components/stage/StageTools';
 import { StartScreen } from './components/stage/StartScreen';
 import { ViewList } from './components/stage/ViewList';
 import { CompareGrid } from './components/viewer/CompareGrid';
@@ -14,11 +15,13 @@ import { ViewportErrorBoundary } from './components/ViewportErrorBoundary';
 import { GenerationEngine } from './hooks/generation-engine';
 import { createGenerationWorker, useLatticeGeneration } from './hooks/useLatticeGeneration';
 import { useLiveDraft } from './hooks/useLiveDraft';
+import { useStageBackground } from './hooks/useStageBackground';
 import { useWorkspaceHotkeys } from './hooks/useWorkspaceHotkeys';
 import { useStore } from './store/useStore';
+import { useTheme } from './store/useTheme';
 import { formatDimensions, modelExtents } from './utils/model-summary';
 import { registerNotificationServiceWorker } from './utils/notifications';
-import { DEFAULT_VIEWER_BACKGROUND, isDarkColor } from './utils/viewer-color';
+import { DEFAULT_VIEWER_BACKGROUND, isDarkColor, stageBackground } from './utils/viewer-color';
 import './App.css';
 
 function App() {
@@ -37,8 +40,10 @@ function Workspace() {
   const hasPart = useStore((s) => s.originalMesh !== null || s.sphereMode);
   const comparing = useStore((s) => s.comparing);
   const generating = useStore((s) => s.generating);
-  // The start picture is drawn on the default colour.
-  const background = useStore((s) => (hasPart ? s.viewerBackground : DEFAULT_VIEWER_BACKGROUND));
+  // A backdrop chosen for a part is not for the start screen.
+  const theme = useTheme((s) => s.theme);
+  const behindPart = useStageBackground();
+  const background = hasPart ? behindPart : stageBackground(DEFAULT_VIEWER_BACKGROUND, theme);
   const [showLog, setShowLog] = useState(false);
 
   const counted = useRef(false);
@@ -64,6 +69,7 @@ function Workspace() {
           <header className="stage-head">
             <AppMenu onShowLog={() => setShowLog(true)} />
             {hasPart && <PartTitle />}
+            <StageTools hasPart={hasPart} />
           </header>
           {hasPart ? (
             <>

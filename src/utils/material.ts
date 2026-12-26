@@ -3,6 +3,8 @@ import { massGrams } from '../geometry/mesh-stats';
 import type { LatticeParams, ProcessPreset } from '../types/project';
 
 export interface ProcessInfo {
+  /** Short enough for a third of the panel. */
+  name: string;
   label: string;
   /** The material the typical density belongs to. */
   material: string;
@@ -11,9 +13,9 @@ export interface ProcessInfo {
 
 /** Typical densities of printed parts; a density set by hand takes their place. */
 export const PROCESSES: Record<ProcessPreset, ProcessInfo> = {
-  SLS_MJF: { label: 'SLS or MJF nylon', material: 'nylon', gPerCm3: 1.01 },
-  SLA_DLP: { label: 'SLA or DLP resin', material: 'resin', gPerCm3: 1.15 },
-  FDM: { label: 'FDM filament', material: 'PLA', gPerCm3: 1.24 },
+  SLS_MJF: { name: 'SLS / MJF', label: 'SLS or MJF nylon', material: 'nylon', gPerCm3: 1.01 },
+  SLA_DLP: { name: 'SLA / DLP', label: 'SLA or DLP resin', material: 'resin', gPerCm3: 1.15 },
+  FDM: { name: 'FDM', label: 'FDM filament', material: 'PLA', gPerCm3: 1.24 },
 };
 
 export interface PartMaterial {

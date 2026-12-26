@@ -22,7 +22,7 @@ describe('worker model intake', () => {
     const result = prepareStl(buffer, 'cube.stl');
     expect(result.mesh).toEqual(mesh);
     expect(result.info).toMatchObject({ triangleCount: 12, vertexCount: 8, volumeMm3: 1000, isWatertight: true, isManifold: true, repaired: false, boundingBox: { min: [-5, -5, -5], max: [5, 5, 5] } });
-    expect(result.notice).toEqual({ level: 'info', message: 'Imported cube.stl: 12 triangles, 10.0 × 10.0 × 10.0 mm.', scalePrompt: false });
+    expect(result.notice).toEqual({ level: 'info', message: 'Imported cube.stl: 12 triangles, 10.0 × 10.0 × 10.0 mm.', scalePrompt: false, routine: true });
     // Reverse winding only; retain contradictory STL normals as a real input can.
     for (let i = 0; i < mesh.triCount; i++) for (let axis = 0; axis < 3; axis++) {
       const a = i * 9 + 3 + axis, b = a + 3;
@@ -235,7 +235,7 @@ describe('worker intake of 3MF and OBJ', () => {
     if (result.kind !== 'mesh') throw new Error('expected mesh');
     expect(result.format).toBe('3mf');
     expect(result.info).toMatchObject({ triangleCount: 12, vertexCount: 8, volumeMm3: 1000, isWatertight: true, isManifold: true });
-    expect(result.notice).toEqual({ level: 'info', message: 'Imported cube.3mf: 12 triangles, 10.0 × 10.0 × 10.0 mm.', scalePrompt: false });
+    expect(result.notice).toEqual({ level: 'info', message: 'Imported cube.3mf: 12 triangles, 10.0 × 10.0 × 10.0 mm.', scalePrompt: false, routine: true });
     expect(result.logs.map((log) => log.message)).toContain('3MF declares unit "millimeter"; no conversion needed.');
     expect(intakeTransfers(result)).toHaveLength(2);
   });

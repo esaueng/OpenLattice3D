@@ -104,7 +104,8 @@ and the smoke workflow is disabled by default (see
   itself) and `panel/` (settings) only; keep computational geometry out of
   components.
 - `src/store/useStore.ts` — Zustand global state; browser persistence is
-  limited to parameters and viewer preferences.
+  limited to parameters and viewer preferences. The light/dark theme is separate
+  (`useTheme.ts`): use the colour tokens in `App.css`, never fixed colours.
 - `worker/index.ts` — tiny production Worker serving `/health` and `/healthz`
   plus the allowlisted opt-in analytics relay (`worker/glimpse.ts`,
   `docs/glimpse.md`); static assets come from `dist/`.

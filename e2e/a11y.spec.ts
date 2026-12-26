@@ -14,7 +14,8 @@ function isKnownIssue(rule: string, target: string): boolean {
   return KNOWN_ISSUES.some((known) => known.rule === rule && known.target === target)
 }
 
-test('no serious or critical axe violations on any screen', async ({ page }) => {
+for (const colorScheme of ['light', 'dark'] as const) test(`no serious or critical axe violations on any screen, ${colorScheme}`, async ({ page }) => {
+  await page.emulateMedia({ colorScheme })
   const blocking: string[] = []
   const reported: string[] = []
   await forEachScreen(page, async (screen) => {

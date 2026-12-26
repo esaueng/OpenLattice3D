@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test'
-import { expectDraft, forEachScreen, loadSampleSphere, openWorkspace, panel } from './helpers'
+import { expectDraft, forEachScreen, importCube, loadSampleSphere, openWorkspace, panel } from './helpers'
 
 // Tagged @mobile so it runs in both projects: desktop 1440×900 and iPhone 13.
 test('no horizontal page scroll on any screen @mobile', async ({ page }) => {
@@ -42,4 +42,17 @@ test('the part, its numbers and the next action fit a phone in that order @mobil
   // Once the settings are in view the action stays with them.
   await panel(page).getByRole('heading', { name: 'Skin' }).scrollIntoViewIfNeeded()
   await expect(action).toBeInViewport()
+})
+
+test('a long part name stays clear of the cut direction', async ({ page }) => {
+  await openWorkspace(page)
+  await importCube(page, 'rear-suspension-upright-left-hand-revision-07-final-export.stl')
+  const name = page.getByRole('heading', { level: 1 })
+  const direction = page.getByRole('radiogroup', { name: 'Cut across' })
+  for (const width of [1440, 1150, 1000, 930]) {
+    await page.setViewportSize({ width, height: 900 })
+    const a = (await name.boundingBox())!
+    const b = (await direction.boundingBox())!
+    expect(a.x + a.width <= b.x || a.y + a.height <= b.y, `${width} px wide`).toBe(true)
+  }
 })

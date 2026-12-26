@@ -53,6 +53,8 @@ export interface ImportNotice {
   detail?: string;
   /** Offer unit/scale choices for a suspiciously small or large import. */
   scalePrompt?: boolean;
+  /** The part came in as it is and the stage shows it; nothing the user has to read. */
+  routine?: boolean;
 }
 
 export interface ReadingPart {

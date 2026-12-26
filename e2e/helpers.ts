@@ -25,9 +25,9 @@ export async function openMenu(page: Page): Promise<Locator> {
   return menu
 }
 
-/** "Try a sample" on the start screen: the 50 mm sphere. */
+/** A sample on the start screen: the 50 mm sphere. */
 export async function loadSampleSphere(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Try a sample' }).click()
+  await page.getByRole('group', { name: 'Sample parts' }).getByRole('button', { name: 'Sphere' }).click()
   await expect(partTitle(page)).toHaveText('Sphere R=25mm')
 }
 
@@ -94,6 +94,12 @@ export async function importCube(page: Page, name = 'e2e-cube.stl'): Promise<voi
   await expect(partTitle(page)).toHaveText(name)
 }
 
+/** Open every fold, the ones inside others included. */
+export async function openFolds(within: Locator): Promise<void> {
+  const closed = within.locator('details:not([open]) > summary').filter({ visible: true })
+  while (await closed.count() > 0) await closed.first().click()
+}
+
 /** Visit every state of the page: empty, a part with its settings open, marking, comparing, the menu, a result. */
 export async function forEachScreen(page: Page, visit: (screen: string) => Promise<void>): Promise<void> {
   await openWorkspace(page)
@@ -102,9 +108,7 @@ export async function forEachScreen(page: Page, visit: (screen: string) => Promi
   await expectDraft(page)
   await visit('part')
 
-  for (const fold of await panel(page).locator('details').all()) {
-    if (await fold.getAttribute('open') === null) await fold.locator('summary').click()
-  }
+  await openFolds(panel(page))
   await visit('all settings open')
   await panel(page).getByRole('group', { name: 'Paint brush' }).getByRole('button', { name: 'Solid' }).click()
   await visit('marking faces')
@@ -116,10 +120,13 @@ export async function forEachScreen(page: Page, visit: (screen: string) => Promi
   await visit('comparison')
   await panel(page).getByRole('button', { name: /^Use / }).click()
 
-  await openMenu(page)
+  const menu = await openMenu(page)
   await visit('menu')
+  await openFolds(menu)
+  await visit('menu, all open')
   await page.keyboard.press('Escape')
 
   await generateCoarse(page)
+  await openFolds(panel(page))
   await visit('result')
 }

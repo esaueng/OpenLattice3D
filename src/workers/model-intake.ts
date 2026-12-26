@@ -133,6 +133,7 @@ export function prepareMesh(source: ParsedMeshSource, fileName: string): MeshInt
         ? `Imported ${fileName} at ${dims}. ${unitQuestion}`
         : `Imported ${fileName}: ${info.triangleCount.toLocaleString()} triangles, ${dims}${conversion ? ` (${conversion})` : ''}.`,
       ...(source.caution && { detail: source.caution }),
+      ...(!source.caution && !conversion && !scalePrompt && { routine: true }),
       scalePrompt,
     };
   }

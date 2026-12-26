@@ -19,9 +19,9 @@ export function ModelIntakeLayer() {
       {dragging && (
         <div className="file-drop-overlay" aria-hidden="true">
           <div className="file-drop-card">
-            <UploadIcon size={22} />
-            <strong>Drop a STEP, STL, 3MF or OBJ to import it</strong>
-            <span>Millimetres. The file is read on this device and never uploaded.</span>
+            <UploadIcon size={26} />
+            <strong>Drop to open</strong>
+            <span>STEP, STL, 3MF, OBJ or a project. Never uploaded.</span>
           </div>
         </div>
       )}

@@ -4,6 +4,7 @@ import { Canvas, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useShallow } from 'zustand/react/shallow';
 import { watchContextLoss } from '../../analytics';
+import { useStageBackground } from '../../hooks/useStageBackground';
 import { useStageMesh } from '../../hooks/useStageMesh';
 import { useDraft } from '../../store/useDraft';
 import { useStore } from '../../store/useStore';
@@ -21,7 +22,7 @@ import { EscapeHolePreview, PaintView, PartView, ThinFeatureMarkers } from './St
 export function Stage3D() {
   const {
     originalMesh, sampleShape, sphereRadius, viewMode, clipPlane, keepOutTris, keepInTris, selectionMode, brushRadius,
-    paintTriangles, beginSelectionStroke, endSelectionStroke, viewerBackground, params, showThinFeatures,
+    paintTriangles, beginSelectionStroke, endSelectionStroke, params, showThinFeatures,
     resultMesh, pinnedRun, showBuildPlateGrid,
   } = useStore(useShallow((s) => ({
     originalMesh: s.originalMesh,
@@ -36,7 +37,6 @@ export function Stage3D() {
     paintTriangles: s.paintTriangles,
     beginSelectionStroke: s.beginSelectionStroke,
     endSelectionStroke: s.endSelectionStroke,
-    viewerBackground: s.viewerBackground,
     params: s.params,
     showThinFeatures: s.showThinFeatures,
     resultMesh: s.resultMesh,
@@ -45,6 +45,8 @@ export function Stage3D() {
   })));
   const draftMesh = useDraft((s) => s.draft?.mesh);
   const { shown } = useStageMesh();
+  const background = useStageBackground();
+  const backdrop = isDarkColor(background) ? 'dark' : 'light';
 
   const solid = useMemo(
     () => originalMesh ?? (sampleShape ? sampleMesh(sampleShape, sphereRadius) : null),
@@ -108,7 +110,7 @@ export function Stage3D() {
           gl={{ alpha: false, antialias: true, localClippingEnabled: true }}
           onCreated={({ gl }) => { watchContextLoss(gl.domElement); }}
         >
-          <color attach="background" args={[viewerBackground]} />
+          <color attach="background" args={[background]} />
           <StageSize />
           <RetainMeshes meshes={[solid, resultMesh, pinnedRun?.resultMesh, draftMesh]} />
           {marking && originalMesh ? (
@@ -131,6 +133,7 @@ export function Stage3D() {
               view={marking ? 'lattice' : viewMode}
               plane={plane}
               hasLattice={lattice !== null}
+              backdrop={backdrop}
               onPlaceHole={selectionMode === 'place_hole' ? placeHole : undefined}
             />
           )}
@@ -138,7 +141,7 @@ export function Stage3D() {
           {lattice && thinPoints.length > 0 && (
             <ThinFeatureMarkers points={thinPoints} size={Math.max(0.4, radius * 0.024)} plane={cutting ? plane : null} />
           )}
-          {gridSpec && <BuildPlateGrid spec={gridSpec} backdrop={isDarkColor(viewerBackground) ? 'dark' : 'light'} />}
+          {gridSpec && <BuildPlateGrid spec={gridSpec} backdrop={backdrop} />}
           {cutting && <CutHandleTracker clip={clipPlane} bounds={bounds} handle={handle} track={track} />}
           <StageCamera outline={outline} radius={radius} enabled={!painting && !draggingCut} onReady={setCameraApi} />
         </Canvas>
