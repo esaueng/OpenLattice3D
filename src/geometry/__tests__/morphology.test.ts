@@ -136,7 +136,7 @@ describe('morphological opening', () => {
     const field = sampleField(sphere, 40);
     const original = field.slice();
     openField(field, [41, 41, 41], spacing.map((value) => value * 3) as Vec3, 1.5);
-    expect(field.every((value, i) => value >= original[i])).toBe(true);
+    expect(field.every((value, i) => value > 0 || original[i] < 0)).toBe(true);
     const { positions } = marchingCubesFromField(field, BOUNDS, [40, 40, 40], 0);
     let farthest = 0;
     for (let i = 0; i < positions.length; i += 3) {
@@ -145,6 +145,22 @@ describe('morphological opening', () => {
     expect(positions.length).toBeGreaterThan(0);
     // What marching cubes itself adds to a sphere this size.
     expect(farthest).toBeLessThan(0.02);
+  });
+
+  it('uses only the sign of samples away from the surface', () => {
+    // Regression: the kernel knows no more there, so its parts came out different.
+    const sdf = (x: number, y: number, z: number) => slabPair(4, 2)(x + 0.3 * z, y, z);
+    const coarse = spacing.map((value) => value * 3) as Vec3;
+    const field = sampleField(sdf, 40);
+    const signs = field.map((value, i) => {
+      const beside = [1, 41, 41 * 41].some((step) => field[i - step] < 0 !== value < 0 || field[i + step] < 0 !== value < 0);
+      return beside ? value : Math.sign(value) * 1e6;
+    });
+    openField(field, [41, 41, 41], coarse, 1.5);
+    openField(signs, [41, 41, 41], coarse, 1.5);
+    const meshes = [field, signs].map((values) => marchingCubesFromField(values, BOUNDS, [40, 40, 40], 0).positions);
+    expect(meshes[0].length).toBeGreaterThan(0);
+    expect(meshes[1]).toEqual(meshes[0]);
   });
 
   it('leaves a solid with no thin features essentially unchanged', () => {

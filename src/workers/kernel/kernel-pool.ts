@@ -56,16 +56,23 @@ interface ActiveRun {
   reject: (error: Error) => void;
 }
 
-function isSamples(value: unknown): value is KernelSamples {
+function isSamples(value: unknown, [cx, cy, cz]: Vec3): value is KernelSamples {
   const samples = value as KernelSamples | undefined;
-  return [samples?.signs, samples?.beside].every((words) => words instanceof Uint32Array && words.length === KERNEL_TILE_SAMPLES ** 2)
-    && samples!.values instanceof Float32Array
-    && samples!.values.length === countBits(samples!.beside);
+  if (![samples?.signs, samples?.beside].every((words) => words instanceof Uint32Array && words.length === KERNEL_TILE_SAMPLES ** 2)) return false;
+  const { beside, values } = samples!;
+  // Values for samples past a partial tile's own would land in its neighbour's.
+  const own = 0xffffffff >>> (KERNEL_TILE_CELLS - cx);
+  return values instanceof Float32Array
+    && values.length === countBits(beside)
+    && values.every(Number.isFinite)
+    && beside.every((word, at) => word === 0
+      || ((word & ~own) === 0 && at % KERNEL_TILE_SAMPLES <= cy && at < (cz + 1) * KERNEL_TILE_SAMPLES));
 }
 
-function isTileResult(value: unknown, output: KernelTileOutput): value is KernelTileResult {
+function isTileResult(value: unknown, { output, tiles }: ActiveRun): value is KernelTileResult {
   const result = value as KernelTileResult;
-  if (output === 'samples' && !isSamples(result.samples)) return false;
+  if (!(result.tileId in tiles)) return false;
+  if (output === 'samples' && !isSamples(result.samples, tiles[result.tileId].cells)) return false;
   return Number.isInteger(result.tileId)
     && Number.isInteger(result.triCount)
     && result.triCount >= 0
@@ -206,7 +213,7 @@ export class KernelPool {
     }
     const run = this.active;
     if (!run || response.runId !== run.id) return;
-    if (!isTileResult(response, run.output) || !(response.tileId in run.tiles) || run.results[response.tileId]) {
+    if (!isTileResult(response, run) || run.results[response.tileId]) {
       this.fail(workerFailure('Kernel tile worker returned a malformed response'));
       return;
     }

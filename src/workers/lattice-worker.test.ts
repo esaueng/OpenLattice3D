@@ -65,13 +65,17 @@ afterEach(() => {
 const params = (change: Partial<LatticeParams>): LatticeParams => ({ ...DEFAULT_PARAMS, ...change });
 
 describe('generation worker with the kernel', () => {
-  it.each([
-    ['shell and core', params({})],
-    ['escape holes', params({ escapeHoles: true, escapeHoleCount: 3 })],
-    ['a resolvable thin-section filter', params({ thinSectionFilter: 3, wallThickness: 4, escapeHoles: true })],
-    ['a filter finer than the grid', params({ thinSectionFilter: 0.4 })],
-  ])('agrees with the TypeScript path within the parity gate: %s', async (_name, settings) => {
-    const message = { params: settings, resolution: 48, generationSeed: 3, sampleShape: 'cube' as const, sphereRadius: 25 };
+  it.each<[string, LatticeParams, SampleShape, number]>([
+    ['shell and core', params({}), 'cube', 48],
+    ['escape holes', params({ escapeHoles: true, escapeHoleCount: 3 }), 'cube', 48],
+    ['a resolvable thin-section filter', params({ thinSectionFilter: 3, wallThickness: 4, escapeHoles: true }), 'cube', 48],
+    ['a filter finer than the grid', params({ thinSectionFilter: 0.4 }), 'cube', 48],
+    // Regressions: cuts through solid material, crossings on a sample, and flat faces on a layer of samples.
+    ['a filter that opens up walls', params({ thinSectionFilter: 4.5, wallThickness: 2, shellThickness: 4 }), 'cube', 48],
+    ['a filter on a surface through samples', params({ thinSectionFilter: 4.5, wallThickness: 2, shellThickness: 4 }), 'torus', 52],
+    ['a filter on faces along the grid', params({ thinSectionFilter: 2.5, wallThickness: 3, shellThickness: 2 }), 'cylinder', 48],
+  ])('agrees with the TypeScript path within the parity gate: %s', async (_name, settings, sampleShape, resolution) => {
+    const message = { params: settings, resolution, generationSeed: 3, sampleShape, sphereRadius: 25 };
     const fast = await (await startWorker(true)).generate(message);
     const slow = await (await startWorker(false)).generate(message);
     expect(fast.result?.backend, fast.messages.join('\n')).toBe('wasm-tiled');
@@ -82,8 +86,8 @@ describe('generation worker with the kernel', () => {
     const mesh = ({ positions, normals, triCount }: WorkerResponse) => ({ positions: positions!, normals: normals!, triCount: triCount! });
     const report = compareBackendResults(
       {
-        name: 'worker', description: '', shape: 'cube', sphereRadius: 25, params: settings, generationSeed: 3,
-        bounds: sampleShapeBounds('cube', 25, settings.cellSize * 0.5), resolution: 48,
+        name: 'worker', description: '', shape: sampleShape, sphereRadius: 25, params: settings, generationSeed: 3,
+        bounds: sampleShapeBounds(sampleShape, 25, settings.cellSize * 0.5), resolution,
       },
       mesh(slow.result!), mesh(fast.result!), 'cpu-single', 'wasm-tiled',
     );

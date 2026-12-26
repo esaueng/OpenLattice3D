@@ -112,9 +112,9 @@ function squaredDistanceToSeeds(
  *
  * The result never reaches past the original surface. The regrown solid alone
  * would: it is measured between samples, and the samples that mark the outside
- * lie up to one spacing beyond the surface. `field` must therefore hold real
- * values at both ends of every grid edge that crosses the surface; elsewhere
- * only its sign matters, as long as the value is far from zero.
+ * lie up to one spacing beyond the surface. So the original's values count too,
+ * at both ends of every grid edge that crosses it. Elsewhere only the sign of
+ * `field` is used, because that is all the kernel's field has.
  *
  * Resolution bound: the structuring element is realised on the sample grid, so
  * a radius smaller than the spacing between samples cannot be represented and
@@ -134,8 +134,11 @@ export function openField(
 
   // Erode: keep only samples at least `radius` inside the original solid.
   // Distance to the outside comes from a transform seeded on outside samples.
+  // A sample on the surface is just outside, as in the kernel (`snap_for` in
+  // tile.rs). Rounding would decide otherwise, and leave triangles without area.
+  const snap = Math.min(1, ...spacing) * 1e-4;
   const outside = new Uint8Array(voxels);
-  for (let i = 0; i < voxels; i++) outside[i] = field[i] > 0 ? 1 : 0;
+  for (let i = 0; i < voxels; i++) outside[i] = field[i] > -snap ? 1 : 0;
   const distToOutsideSq = squaredDistanceToSeeds(outside, cells, spacing);
 
   const eroded = new Uint8Array(voxels);
@@ -147,9 +150,21 @@ export function openField(
   // of surviving material is solid again, so survivors regain their thickness
   // while anything too thin to hold the ball stays gone.
   const distToErodedSq = squaredDistanceToSeeds(eroded, cells, spacing);
-  for (let i = 0; i < voxels; i++) {
-    // Signed distance to the regrown solid, in millimetres, kept within the original.
-    field[i] = Math.max(field[i], Math.sqrt(distToErodedSq[i]) - radius);
+  let i = 0;
+  for (let z = 0; z < nz; z++) {
+    for (let y = 0; y < ny; y++) {
+      for (let x = 0; x < nx; x++, i++) {
+        // Signed distance to the regrown solid, in millimetres, kept within the original.
+        let value = Math.sqrt(distToErodedSq[i]) - radius;
+        if (outside[i]) value = Math.max(value, field[i], snap);
+        else if (
+          (x > 0 && outside[i - 1]) || (x + 1 < nx && outside[i + 1])
+          || (y > 0 && outside[i - nx]) || (y + 1 < ny && outside[i + nx])
+          || (z > 0 && outside[i - nx * ny]) || (z + 1 < nz && outside[i + nx * ny])
+        ) value = Math.max(value, field[i]);
+        field[i] = Math.abs(value) < snap ? snap : value;
+      }
+    }
   }
 }
 

@@ -37,6 +37,9 @@ function setup(workerCount: number) {
   return { pool, workers };
 }
 
+/** A sample tile's words, all zero but for one. */
+const words = (at = 0, word = 0) => new Uint32Array(KERNEL_TILE_SAMPLES ** 2).fill(word, at, at + 1);
+
 const run = (gridCells: Vec3, mesh: KernelRun['mesh'] = null): KernelRun => ({
   config: new Float64Array(32), frame: new Float64Array(12), gridCells, mesh, keepIn: null, keepOut: null, output: 'mesh',
 });
@@ -141,12 +144,15 @@ describe('KernelPool', () => {
     ['a value missing', { values: new Float32Array(1) }],
     ['a value too many', { values: new Float32Array(3) }],
     ['values of another type', { values: new Uint32Array(2) }],
+    ['a value that is not a number', { values: new Float32Array([1, NaN]) }],
+    ['a value past the end of a row', { beside: words(0, 0b1001) }],
+    ['a value past the last row', { beside: words(3, 0b11) }],
+    ['a value past the last layer', { beside: words(3 * KERNEL_TILE_SAMPLES, 0b11) }],
   ])('fails a samples run on %s', async (_name, wrong) => {
     const { pool, workers } = setup(1);
     const done = pool.run({ ...run([2, 2, 2]), output: 'samples' }, ignore);
     const empty = new Float32Array(0);
-    const words = () => new Uint32Array(KERNEL_TILE_SAMPLES ** 2);
-    const samples = wrong && { signs: words(), beside: words().fill(0x80000001, 0, 1), values: new Float32Array(2), ...wrong };
+    const samples = wrong && { signs: words(), beside: words(0, 0b101), values: new Float32Array(2), ...wrong };
     workers[0].onmessage?.({
       data: { type: 'tile', runId: 1, tileId: 0, triCount: 0, positions: empty, normals: empty, vertexNormals: empty, samples },
     });
