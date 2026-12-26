@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test'
-import { expectDraft, forEachScreen, importCube, loadSampleSphere, openWorkspace, panel } from './helpers'
+import { expectDraft, forEachScreen, importCube, loadSampleSphere, openMenu, openWorkspace, panel } from './helpers'
 
 // Tagged @mobile so it runs in both projects: desktop 1440×900 and iPhone 13.
 test('no horizontal page scroll on any screen @mobile', async ({ page }) => {
@@ -22,6 +22,15 @@ test('no horizontal page scroll on any screen @mobile', async ({ page }) => {
     }
   })
   expect(overflow, 'screens with horizontal page scroll').toEqual([])
+})
+
+test('the panel scrolls, never the page', async ({ page }) => {
+  const overflow: string[] = []
+  await forEachScreen(page, async (screen) => {
+    const extra = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)
+    if (extra > 0) overflow.push(`${screen}: ${extra} px`)
+  })
+  expect(overflow, 'screens with vertical page scroll').toEqual([])
 })
 
 test('the part, its numbers and the next action fit a phone in that order @mobile', async ({ page }) => {
@@ -55,4 +64,17 @@ test('a long part name stays clear of the cut direction', async ({ page }) => {
     const b = (await direction.boundingBox())!
     expect(a.x + a.width <= b.x || a.y + a.height <= b.y, `${width} px wide`).toBe(true)
   }
+})
+
+test('a long part name stays clear of the grid scale @mobile', async ({ page }) => {
+  await openWorkspace(page)
+  await importCube(page, 'rear-suspension-upright-left-hand-revision-07-final-export.stl')
+  await (await openMenu(page)).getByText('Grid under the part').click()
+  await page.keyboard.press('Escape')
+  const scale = page.locator('.stage-grid-scale')
+  const canvas = (await page.locator('.stage-canvas').boundingBox())!
+  const title = (await page.locator('.part-title').boundingBox())!
+  const box = (await scale.boundingBox())!
+  expect(box.y + box.height).toBeLessThanOrEqual(canvas.y + canvas.height)
+  expect(title.x + title.width <= box.x || title.y + title.height <= box.y || box.y + box.height <= title.y).toBe(true)
 })

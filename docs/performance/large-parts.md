@@ -116,8 +116,10 @@ the UI uses is T ≈ 44 G².
 - **Live after handoff:** 84 T (UI) + 72 T (GPU) + 48 T (validation) = 204 T.
   That is `BYTES_PER_OUTPUT_TRIANGLE`. Preflight shows
   `estimateGenerationMemoryBytes(G, path, T) = 4 × field samples + 204 T`,
-  where field samples is (G+1)³ on cpu-single and W (S+1)³ on cpu-tiled. At
-  the highest tiled level (312³, est. 4.3 M triangles) that is about 0.9 GB.
+  where field samples is (G+1)³ on cpu-single and W (S+1)³ on cpu-tiled, and T
+  comes from the part's surface and the lattice settings
+  (`src/utils/triangle-estimate.ts`). The limits above use k G² instead. At the
+  highest tiled level (312³, est. 4.3 M triangles) that is about 0.9 GB.
 - **Generator peak:** 132 T of live arrays. Tile results freed after the merge
   are not collected immediately, so the measured peak is about 180 T of array
   buffers.
