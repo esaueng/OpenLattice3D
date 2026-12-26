@@ -11,15 +11,17 @@ export function StartScreen() {
       {intake.fileInputs}
       <div className="start-text">
         <h1>Fill a part with a printable lattice</h1>
-        <p>Cut it open, try twelve lattices on it and see what it weighs. Your model stays on this device.</p>
+        <p>Runs on this device. Your model is never uploaded.</p>
         <ImportNotice />
         <div className="start-actions">
           <button type="button" className="primary" onClick={intake.pickModel}>Open a part</button>
-          <button type="button" className="button" onClick={() => intake.loadSample('sphere')}>Try a sample</button>
           <button type="button" className="button" onClick={intake.pickProject}>Open a project</button>
         </div>
-        <p className="start-formats">STEP, STL, 3MF or OBJ. You can also drop a file here.</p>
-        <SampleParts />
+        <p className="start-formats">STEP, STL, 3MF or OBJ. Or drop a file here.</p>
+        <div className="start-samples">
+          <h2>Or try a sample</h2>
+          <SampleParts />
+        </div>
       </div>
       <img className="start-picture" src={startPart} width={1200} height={1107} alt="" />
     </div>

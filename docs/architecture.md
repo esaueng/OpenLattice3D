@@ -103,6 +103,11 @@ and is painted white, with no geometry computed for the cap. `CompareGrid` draws
 twelve tiles with one shared renderer. Pure camera, slider, draft and material rules
 sit in plain modules beside their hooks and components, with unit tests.
 
+Light and dark are colour tokens in `App.css`, switched by `data-theme` on the page
+(`store/useTheme.ts`, saved in the browser only once it differs from the system). The
+default backdrop follows the theme when drawn; the stored value does not change, so
+projects are the same in both.
+
 Generation scheduling is separated into `tiled-generation`,
 `generation-estimate`, and `progress-reporter`, and post-extraction cleanup
 lives in `geometry/mesh-repair` (`closeBoundaryLoops`), so the worker entry
@@ -115,7 +120,7 @@ the versioned deterministic generation seed; v2 projects migrate to compatibilit
 seed `0`, and legacy parameter-only JSON remains readable. STL and 3MF exports
 contain only generated geometry; 3MF uses millimetre model units and indexed
 triangle resources. Metadata-capable mesh exports record the generation seed.
-Automatic browser persistence is limited to parameters and viewer preferences;
+Automatic browser persistence is limited to parameters, viewer preferences and the theme;
 source and generated mesh buffers remain in memory unless the user exports a
 project JSON file.
 

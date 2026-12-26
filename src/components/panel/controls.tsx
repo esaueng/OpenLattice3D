@@ -1,8 +1,9 @@
 // The panel's building blocks: groups, sliders with a typeable value, segmented choices and folds.
-import { useId, useMemo, type CSSProperties, type ReactNode } from 'react';
+import { useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { useRadioGroup } from '../../hooks/useRadioGroup';
 import { useStore } from '../../store/useStore';
 import { nearestStop, sliderStops } from '../../utils/slider-stops';
+import { ChevronRightIcon, InfoIcon } from '../icons';
 import { NumericInput } from '../NumericInput';
 
 export function PanelGroup({ title, id, children }: { title: ReactNode; id?: string; children: ReactNode }) {
@@ -15,6 +16,20 @@ export function PanelGroup({ title, id, children }: { title: ReactNode; id?: str
   );
 }
 
+/** An explanation kept behind a small button beside the label, and announced with the field either way. */
+function useInfo(id: string, label: string, info: ReactNode): { button: ReactNode; text: ReactNode } {
+  const [open, setOpen] = useState(false);
+  if (!info) return { button: null, text: null };
+  return {
+    button: (
+      <button type="button" className="info-button" aria-label={`About ${label}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        <InfoIcon size={14} />
+      </button>
+    ),
+    text: <p className="hint" id={id} hidden={!open}>{info}</p>,
+  };
+}
+
 interface SliderFieldProps {
   id: string;
   label: string;
@@ -23,7 +38,10 @@ interface SliderFieldProps {
   min: number;
   max: number;
   step: number;
+  /** Always visible: something about the value it has now. */
   hint?: ReactNode;
+  /** Behind a button: what the setting does. */
+  info?: ReactNode;
   onCommit: (value: number) => void;
 }
 
@@ -88,19 +106,20 @@ export function Slider({ id, label, labelledBy, index, last, text, onChange }: {
 }
 
 /** A number without a slider, for settings that are set once. */
-export function NumberField({ id, label, unit, value, min, max, step, hint, onCommit }: SliderFieldProps) {
+export function NumberField({ id, label, unit, value, min, max, step, hint, info, onCommit }: SliderFieldProps) {
   const captureUndoCheckpoint = useStore((s) => s.captureUndoCheckpoint);
+  const about = useInfo(`${id}-info`, label, info);
   return (
     <>
       <div className="field">
-        <label htmlFor={id}>{label}</label>
+        <span className="field-label"><label htmlFor={id}>{label}</label>{about.button}</span>
         <span className="field-value">
           <NumericInput
             id={id}
             title={`${label}, ${min} to ${max} ${unit}`.trim()}
             value={value}
             min={min} max={max} step={step}
-            describedBy={hint ? `${id}-hint` : undefined}
+            describedBy={[hint && `${id}-hint`, info && `${id}-info`].filter(Boolean).join(' ') || undefined}
             captureUndoCheckpoint={captureUndoCheckpoint}
             onCommit={onCommit}
           />
@@ -108,6 +127,82 @@ export function NumberField({ id, label, unit, value, min, max, step, hint, onCo
         </span>
       </div>
       {hint && <p className="hint" id={`${id}-hint`}>{hint}</p>}
+      {about.text}
+    </>
+  );
+}
+
+const AXES = ['X', 'Y', 'Z'] as const;
+
+/** One setting along X, Y and Z, in one row. */
+export function AxisField({ id, label, unit, values, min, max, step, info, onCommit }: {
+  /** Each input is `${id}-x`, `-y` or `-z`. */
+  id: string;
+  label: string;
+  unit: string;
+  values: readonly [number, number, number];
+  min: number;
+  max: number;
+  step: number;
+  info?: ReactNode;
+  onCommit: (values: [number, number, number]) => void;
+}) {
+  const captureUndoCheckpoint = useStore((s) => s.captureUndoCheckpoint);
+  const about = useInfo(`${id}-info`, label, info);
+  return (
+    <>
+      <div className="axis-field" role="group" aria-label={label}>
+        <span className="field-label">{label}{about.button}</span>
+        {AXES.map((axis, index) => (
+          <span key={axis} className="axis-value">
+            <label htmlFor={`${id}-${axis.toLowerCase()}`}><span className="visually-hidden">{label} </span>{axis}</label>
+            <NumericInput
+              id={`${id}-${axis.toLowerCase()}`}
+              title={`${label} ${axis}, ${min} to ${max} ${unit}`}
+              value={values[index]}
+              min={min} max={max} step={step}
+              describedBy={info ? `${id}-info` : undefined}
+              captureUndoCheckpoint={captureUndoCheckpoint}
+              onCommit={(value) => {
+                const next: [number, number, number] = [...values];
+                next[index] = value;
+                onCommit(next);
+              }}
+            />
+            <span className="slider-unit" aria-hidden="true">{unit}</span>
+          </span>
+        ))}
+      </div>
+      {about.text}
+    </>
+  );
+}
+
+/** On or off, taking effect at once. */
+export function SwitchField({ id, label, checked, info, describedBy, onChange }: {
+  id: string;
+  label: string;
+  checked: boolean;
+  info?: ReactNode;
+  describedBy?: string;
+  onChange: (checked: boolean) => void;
+}) {
+  const about = useInfo(`${id}-info`, label, info);
+  return (
+    <>
+      <div className="field">
+        <span className="field-label"><label htmlFor={id}>{label}</label>{about.button}</span>
+        <input
+          id={id}
+          type="checkbox"
+          role="switch"
+          className="switch"
+          checked={checked}
+          aria-describedby={describedBy ?? (info ? `${id}-info` : undefined)}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+      </div>
+      {about.text}
     </>
   );
 }
@@ -133,18 +228,20 @@ export function SelectField<T extends string>({ id, label, value, options, hint,
   );
 }
 
-/** Settings most parts never need, one line until they are opened. */
-export function Fold({ label, action = 'Adjust', open, children }: {
+/** What most people never need, one line until it is opened. */
+export function Fold({ label, note, open, children }: {
   label: ReactNode;
-  action?: string;
+  /** Shown on the closed line, such as how much is set inside. */
+  note?: ReactNode;
   open?: boolean;
   children: ReactNode;
 }) {
   return (
     <details className="fold" open={open || undefined}>
       <summary>
+        <ChevronRightIcon size={14} />
         <span>{label}</span>
-        <span className="fold-action" data-open="Close" data-closed={action} aria-hidden="true" />
+        {note && <span className="fold-note">{note}</span>}
       </summary>
       <div className="fold-body">{children}</div>
     </details>
@@ -158,7 +255,7 @@ export function Fold({ label, action = 'Adjust', open, children }: {
 export function Segmented<T extends string>({ label, value, options, onChange, id }: {
   label: string;
   value: T;
-  options: readonly { value: T; label: string; title?: string }[];
+  options: readonly { value: T; label: string; title?: string; icon?: ReactNode }[];
   onChange: (value: T) => void;
   id?: string;
 }) {
@@ -167,7 +264,7 @@ export function Segmented<T extends string>({ label, value, options, onChange, i
   return (
     <>
       <div
-        className="segmented"
+        className={`segmented${options.some((option) => option.icon) ? ' has-icons' : ''}`}
         id={id}
         role="radiogroup"
         aria-label={label}
@@ -181,6 +278,7 @@ export function Segmented<T extends string>({ label, value, options, onChange, i
             aria-describedby={option.title ? `${groupId}-${index}` : undefined}
             {...radio(option.value, index)}
           >
+            {option.icon}
             {option.label}
           </button>
         ))}

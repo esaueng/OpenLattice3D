@@ -37,8 +37,8 @@ export function FacesFold() {
 
   return (
     <Fold
-      label={marked > 0 ? `Marked faces, ${marked.toLocaleString()}` : 'Faces to keep solid'}
-      action={marked > 0 ? 'Edit' : 'Mark'}
+      label="Faces to keep solid"
+      note={marked > 0 && `${marked.toLocaleString()} marked`}
       open={marked > 0}
     >
       <div className="brushes" role="group" aria-label="Paint brush">
@@ -120,7 +120,7 @@ function ByDirection() {
   };
 
   return (
-    <div className="field-set" role="group" aria-label="Mark faces by direction">
+    <Fold label="Mark by direction">
       <SelectField id="mark-direction" label="Faces pointing" value={direction} options={DIRECTIONS} onChange={setDirection} />
       <NumberField
         id="mark-tolerance"
@@ -135,6 +135,6 @@ function ByDirection() {
         <button type="button" className="button" disabled={!originalMesh} onClick={mark}>Mark these faces</button>
       </div>
       <p className="hint" role="status">{status}</p>
-    </div>
+    </Fold>
   );
 }

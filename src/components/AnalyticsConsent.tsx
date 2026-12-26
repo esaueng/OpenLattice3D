@@ -7,6 +7,7 @@ import {
   subscribeAnalyticsConsent,
 } from '../analytics';
 import { ANALYTICS_NOTICE } from './analytics-notice';
+import { Fold, SwitchField } from './panel/controls';
 
 export function AnalyticsConsent() {
   // Display the saved choice even under DNT/GPC so withdrawal stays available.
@@ -22,27 +23,23 @@ export function AnalyticsConsent() {
   const signal = privacySignal();
   return (
     <section className="analytics-section" aria-labelledby="analytics-heading">
-      <h2 id="analytics-heading">Privacy &amp; data</h2>
-      <label className="check-field">
-        <input
-          type="checkbox"
-          checked={granted}
-          aria-describedby="analytics-description analytics-status"
-          onChange={(event) => save(event.target.checked)}
-        />
-        Allow optional usage analytics
-      </label>
-      <p id="analytics-description" className="hint">
-        {ANALYTICS_NOTICE} Off by default; using the app does not require consent. Uncheck to stop future sends
-        immediately. Pending sends are cancelled; counts already received cannot be recalled.
-      </p>
+      <h2 id="analytics-heading" className="visually-hidden">Privacy &amp; data</h2>
+      <p className="hint">Models stay on this device.</p>
+      <SwitchField id="analytics-consent" label="Allow optional usage analytics" checked={granted} onChange={save} describedBy="analytics-short analytics-status" />
+      <p id="analytics-short" className="hint">Coarse daily counts of use and failures. Never models, file names or exact sizes.</p>
+      <Fold label="What is shared">
+        <p className="hint">
+          {ANALYTICS_NOTICE} Off by default; using the app does not require consent. Switch it off to stop future sends
+          immediately. Pending sends are cancelled; counts already received cannot be recalled.
+        </p>
+      </Fold>
       {scope === 'v1' && (
         // Asked here only, where the choice lives: no pop-up, badge or reminder.
         <div className="analytics-extra">
           <p className="hint">
-            You allowed an earlier, narrower version of this notice. It still covers only workspace opens,
-            generation and export outcomes, and operation times. Nothing else listed above is sent unless
-            you allow the updated analytics.
+            You allowed an earlier, narrower version. It still covers only workspace opens, generation and
+            export outcomes, and operation times. Nothing else under “What is shared” is sent unless you
+            allow the updated analytics.
           </p>
           <button type="button" className="button" onClick={() => save(true)}>
             Allow updated analytics
@@ -55,11 +52,12 @@ export function AnalyticsConsent() {
             Download diagnostic report
           </button>
           <p className="hint">
-            Saves this page&apos;s counts as a JSON file you can inspect and share yourself. Nothing is uploaded.
+            This page&apos;s counts as a JSON file for you. Nothing is uploaded.
           </p>
         </div>
       )}
-      <p id="analytics-status" className="hint" role="status">
+      {/* Seen only when it says more than the switch does. */}
+      <p id="analytics-status" className={error || signal || scope === 'v1' ? 'hint' : 'visually-hidden'} role="status">
         {error || (signal ? 'Your browser privacy signal suppresses optional sends, including when this choice is saved.'
           : scope === 'v2' ? 'Consent saved for this browser. Collection also requires the service to be enabled.'
             : scope === 'v1' ? 'Your earlier choice is saved for this browser and covers only the original counts.'

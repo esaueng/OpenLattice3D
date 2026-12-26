@@ -4,7 +4,7 @@ OpenLattice3D connects a consent-gated adapter to [Glimpse](https://github.com/e
 
 ## Optional browser analytics
 
-**Project menu (⋯ in the top bar) → Privacy & data → Allow optional usage analytics** is unchecked by default and available before loading a model. It stores only a consent version under `openlattice3d.glimpse.consent.v1` on this origin (the key name is historical). It is separate from projects, viewer preferences and other apps. Refusal has no effect on use. DNT/GPC suppress every send while leaving a saved grant visible and withdrawable.
+**OpenLattice3D menu (top left) → Privacy & data → Allow optional usage analytics** is unchecked by default and available before loading a model. It stores only a consent version under `openlattice3d.glimpse.consent.v1` on this origin (the key name is historical). It is separate from projects, viewer preferences and other apps. Refusal has no effect on use. DNT/GPC suppress every send while leaving a saved grant visible and withdrawable.
 
 ### Consent versions
 
@@ -13,7 +13,7 @@ OpenLattice3D connects a consent-gated adapter to [Glimpse](https://github.com/e
 | `granted-v1` | The original notice (no longer offered) | Only the [original events](#original-events) |
 | `granted-v2` | The current notice, in `src/components/analytics-notice.ts` | The original events and the [targeted subset](#targeted-subset-glimpse-adr-0001) |
 
-Checking the box always saves `granted-v2`, next to the current notice. An existing `granted-v1` choice is never upgraded: it keeps covering only the original events, and the subset is not sent under it. The Privacy & data section shows such a person the updated notice, says their earlier choice covers only the original counts, and offers **Allow updated analytics**. That is the only place it is asked: no pop-up, badge or reminder. Unchecking withdraws either version.
+Checking the box always saves `granted-v2`, next to the current notice. An existing `granted-v1` choice is never upgraded: it keeps covering only the original events, and the subset is not sent under it. The Privacy & data section shows such a person the updated notice (under **What is shared**), says their earlier choice covers only the original counts, and offers **Allow updated analytics**. That is the only place it is asked: no pop-up, badge or reminder. Unchecking withdraws either version.
 
 Unchecking cancels pending sends, clears this page's report counts and stops future sends immediately; every send rechecks storage first. Other open tabs follow saved changes and storage clears, and a change from `granted-v2` back to `granted-v1` (for example from a tab still running an older version) cancels only pending subset sends. Failed storage access fails closed; a failed withdrawal retains a safety block for that page and tells the user to clear site storage before reloading. Already-received anonymous counts cannot be attributed to a person for deletion. No pending events are replayed after a grant.
 

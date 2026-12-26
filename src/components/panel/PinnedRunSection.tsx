@@ -26,9 +26,9 @@ export function PinnedRunSection() {
 
   if (!pinnedRun) {
     return (
-      <PanelGroup title="Compare two runs">
+      <PanelGroup title="Compare runs">
         <div className="field">
-          <span>Keep this result to compare with the next</span>
+          <span>Keep this one to compare</span>
           <button type="button" className="link-button" onClick={pinCurrentResult}>Pin</button>
         </div>
       </PanelGroup>
@@ -38,11 +38,11 @@ export function PinnedRunSection() {
   const same = pinnedRun.resultMesh === resultMesh;
   const verdict = summarizeValidation(pinnedRun.validation, true, false).label;
   return (
-    <PanelGroup title="Compare two runs">
+    <PanelGroup title="Compare runs">
       <p className="hint">
         Pinned: {pinnedRun.resultMesh.triCount.toLocaleString()} triangles, {verdict.toLowerCase()}.
-        {' '}{same ? 'It is the current result. Change something and generate again.'
-          : diff.length > 0 ? `Different in the current result: ${diff.join(', ')}.` : 'The current result has the same settings.'}
+        {' '}{same ? 'Change something and generate again to compare.'
+          : diff.length > 0 ? `Different now: ${diff.join(', ')}.` : 'The current result has the same settings.'}
         {!resultMesh && changedSincePin.length > 0 && ` Changed since: ${changedSincePin.join(', ')}.`}
       </p>
       <div className="button-row">

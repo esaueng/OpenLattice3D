@@ -48,19 +48,19 @@ export function ExportSection({ exporter, inFooter }: { exporter: ResultExport; 
           value={String(simplifyRatio)}
           options={LEVELS}
           hint={simplifyRatio === 1
-            ? `${estimatedTriangles.toLocaleString()} in the exported file.`
-            : `About ${estimatedTriangles.toLocaleString()}. More where fewer would move the surface over ${meshParams.toleranceMm} mm.`}
+            ? `${estimatedTriangles.toLocaleString()} in the file.`
+            : `About ${estimatedTriangles.toLocaleString()}, more where needed to stay within ${meshParams.toleranceMm} mm.`}
           onChange={(value) => setSimplifyRatio(Number(value))}
         />
       )}
       {resultMesh && !inFooter && (
         <>
-          <p className="hint">Your last full lattice is still here:</p>
+          <p className="hint">Last full lattice, before these changes:</p>
           <ExportButtons exporter={exporter} accent={false} />
         </>
       )}
       <div className="field">
-        <span>Project with part and settings</span>
+        <span>Project (part and settings)</span>
         <button type="button" className="link-button" disabled={busy} onClick={saveProject}>Save</button>
       </div>
     </PanelGroup>

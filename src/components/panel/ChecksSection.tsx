@@ -7,7 +7,7 @@ import { modelExtents } from '../../utils/model-summary';
 import { checkSuggestion, resultNotes, type CheckId, type GuidanceAction, type GuidanceContext } from '../../utils/result-guidance';
 import { summarizeValidation } from '../../utils/validation-summary';
 import { runGuidanceAction } from '../guidance-actions';
-import { AlertIcon, CheckIcon, XIcon } from '../icons';
+import { AlertIcon, CheckIcon, ChevronRightIcon, XIcon } from '../icons';
 import { PanelGroup } from './controls';
 
 export function ChecksSection() {
@@ -34,12 +34,12 @@ export function ChecksSection() {
     <PanelGroup title={<span className={`verdict is-${checks.tone}`}>{checks.label}</span>} id="validation-panel">
       {stale && (
         <p className="hint">
-          These belong to the last full run. Changed since: {changes.length > 0 ? changes.join(', ') : 'settings'}.
+          From the last full run. Changed since: {changes.length > 0 ? changes.join(', ') : 'settings'}.
         </p>
       )}
-      {showPinnedRun && <p className="hint">These describe the current run, not the pinned one in view.</p>}
+      {showPinnedRun && <p className="hint">For the current run, not the pinned one in view.</p>}
       {!validation && checks.tone === 'unvalidated' && (
-        <p className="hint">The last run was cancelled or failed before the checks finished. Generate again to run them.</p>
+        <p className="hint">The checks did not finish. Generate again to run them.</p>
       )}
       {validation && <CheckList validation={validation} context={context} />}
     </PanelGroup>
@@ -47,28 +47,37 @@ export function ChecksSection() {
 }
 
 function CheckList({ validation, context }: { validation: ValidationResult; context: GuidanceContext }) {
-  const { minThickness, disconnected } = validation;
+  const { minThickness, disconnected, outerDeviation } = validation;
+  const thinnest = minThickness.absoluteMin ?? minThickness.minMeasured;
   const notes = resultNotes(validation, context);
   const voids = disconnected.voidCount ?? 0;
   const slivers = disconnected.sliverCount ?? 0;
   return (
     <>
       <ul className="checks">
-        <Check id="outerDeviation" name="Outer surface" validation={validation} context={context}>
+        <Check
+          id="outerDeviation"
+          name="Outer surface"
+          value={measured(outerDeviation, Math.max(outerDeviation.maxDeviation, outerDeviation.maxShortfall ?? 0), 'off')}
+          validation={validation} context={context}>
           <OuterDeviationDetail outerDeviation={validation.outerDeviation} />
         </Check>
-        <Check id="minThickness" name="Thinnest wall" validation={validation} context={context}>
+        <Check id="minThickness" name="Thinnest wall" value={measured(minThickness, thinnest)} validation={validation} context={context}>
           {minThickness.sampled > 0 ? (
             <>
               {/* The thinnest ray decides the verdict, so that number leads. */}
-              {(minThickness.absoluteMin ?? minThickness.minMeasured).toFixed(3)} mm, needs {minThickness.required} mm.
+              {thinnest.toFixed(3)} mm, needs {minThickness.required} mm.
               {' '}99% of {minThickness.sampled.toLocaleString()} samples are over {minThickness.minMeasured.toFixed(3)} mm.
               <ThinSpots count={(minThickness.thinPoints?.length ?? 0) / 3} />
             </>
           ) : <>Not measured: no usable samples. Needs {minThickness.required} mm.</>}
         </Check>
-        <Check id="manifold" name="Closed surface" validation={validation} context={context}>{validation.manifold.details}</Check>
-        <Check id="connectivity" name="In one piece" validation={validation} context={context}>
+        <Check id="manifold" name="Closed surface" value={validation.manifold.passed ? 'Yes' : 'No'} validation={validation} context={context}>{validation.manifold.details}</Check>
+        <Check
+          id="connectivity"
+          name="In one piece"
+          value={`${disconnected.fragmentCount.toLocaleString()} ${disconnected.fragmentCount === 1 ? 'body' : 'bodies'}`}
+          validation={validation} context={context}>
           {disconnected.fragmentCount} solid {disconnected.fragmentCount === 1 ? 'body' : 'bodies'}
           {voids > 0 && `, ${voids.toLocaleString()} sealed ${voids === 1 ? 'void' : 'voids'}`}
           {slivers > 0 && `, ${slivers.toLocaleString()} negligible ${slivers === 1 ? 'sliver' : 'slivers'}`}
@@ -95,6 +104,11 @@ function ThinSpots({ count }: { count: number }) {
   );
 }
 
+/** The number that decides a check, for its closed line. */
+function measured({ sampled }: { sampled?: number }, mm: number, what = ''): string {
+  return sampled === 0 ? 'Not measured' : `${mm.toFixed(3)} mm ${what}`.trim();
+}
+
 /** sampled === 0 means the check could not run; never present that as a 0 mm pass. */
 export function OuterDeviationDetail({ outerDeviation }: { outerDeviation: ValidationResult['outerDeviation'] }) {
   const { sampled, tolerance, maxDeviation, maxShortfall, maxEdgeShortfall } = outerDeviation;
@@ -113,9 +127,11 @@ export function ActionButton({ action }: { action: GuidanceAction }) {
   return <button type="button" className="link-button" onClick={() => runGuidanceAction(action)}>{action.label}</button>;
 }
 
-function Check({ id, name, validation, context, children }: {
+/** One line for a check that passed; one that failed opens with what to do about it. */
+function Check({ id, name, value, validation, context, children }: {
   id: CheckId;
   name: string;
+  value: string;
   validation: ValidationResult;
   context: GuidanceContext;
   children: ReactNode;
@@ -124,16 +140,22 @@ function Check({ id, name, validation, context, children }: {
   const suggestion = checkSuggestion(id, validation, context);
   return (
     <li className={result.passed ? 'is-pass' : 'is-bad'}>
-      {result.passed ? <CheckIcon size={15} strokeWidth={2.4} /> : <XIcon size={15} strokeWidth={2.4} />}
-      <div>
-        <strong>{name}<span className="visually-hidden">: {result.passed ? 'passed' : 'failed'}</span></strong>
-        <p>{children}</p>
-        {suggestion && (
-          <p className="check-advice">
-            {suggestion.text} {suggestion.action && <ActionButton action={suggestion.action} />}
-          </p>
-        )}
-      </div>
+      <details open={!result.passed || undefined}>
+        <summary>
+          {result.passed ? <CheckIcon size={15} strokeWidth={2.4} /> : <XIcon size={15} strokeWidth={2.4} />}
+          <strong>{name}<span className="visually-hidden">: {result.passed ? 'passed' : 'failed'}, </span></strong>
+          <span className="check-value">{value}</span>
+          <ChevronRightIcon size={14} />
+        </summary>
+        <div className="check-body">
+          <p>{children}</p>
+          {suggestion && (
+            <p className="check-advice">
+              {suggestion.text} {suggestion.action && <ActionButton action={suggestion.action} />}
+            </p>
+          )}
+        </div>
+      </details>
     </li>
   );
 }

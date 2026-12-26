@@ -1,4 +1,6 @@
 export const DEFAULT_VIEWER_BACKGROUND = '#dfe4e8';
+/** Stands in for the default in the dark theme; never saved, so projects look right in either. */
+export const DARK_VIEWER_BACKGROUND = '#20262e';
 /** The default until the light stage; saved state and projects from then carry it without anyone having chosen it. */
 export const FORMER_DEFAULT_BACKGROUND = '#000000';
 
@@ -12,6 +14,11 @@ export function parseViewerBackground(value: unknown): string | undefined {
 
 export function normalizeViewerBackground(value: unknown): string {
   return parseViewerBackground(value) ?? DEFAULT_VIEWER_BACKGROUND;
+}
+
+/** A chosen backdrop holds in both themes; the default follows the theme. */
+export function stageBackground(chosen: string, theme: 'light' | 'dark'): string {
+  return theme === 'dark' && chosen === DEFAULT_VIEWER_BACKGROUND ? DARK_VIEWER_BACKGROUND : chosen;
 }
 
 /** Whether text on this colour should be light (WCAG relative luminance, equal contrast with black and white). */

@@ -5,16 +5,9 @@ import { useRadioGroup } from '../../hooks/useRadioGroup';
 import { useStore } from '../../store/useStore';
 import { CELL_SCALE_MAX, CELL_SCALE_MIN, DEFAULT_PARAMS, LATTICE_ROTATION_LIMIT_DEG } from '../../types/project';
 import { LATTICES, latticePicture } from '../lattice-catalog';
-import { Fold, NumberField, PanelGroup, SliderField } from './controls';
+import { AxisField, Fold, PanelGroup, SliderField, SwitchField } from './controls';
 
-const AXES = ['X', 'Y', 'Z'] as const;
 const ORDER = LATTICES.map((entry) => entry.id);
-
-function withAxis(values: readonly [number, number, number], index: number, value: number): [number, number, number] {
-  const next: [number, number, number] = [...values];
-  next[index] = value;
-  return next;
-}
 
 export function LatticeSection() {
   const params = useStore((s) => s.params);
@@ -34,15 +27,16 @@ export function LatticeSection() {
             className="swatch"
             aria-label={name}
             aria-describedby={`lattice-about-${id}`}
-            title={name}
+            title={description}
             {...radio(id, index)}
           >
             <img src={latticePicture(id, id === params.latticeType)} alt="" width={46} height={46} draggable={false} />
+            <span className="swatch-name" aria-hidden="true">{name}</span>
             <span id={`lattice-about-${id}`} className="visually-hidden">{description}</span>
           </button>
         ))}
       </div>
-      <p className="swatch-about"><strong>{selected.name}</strong> {selected.description}</p>
+      <p className="choice-about">{selected.description}</p>
 
       <SliderField
         id="cell-size"
@@ -87,35 +81,30 @@ function OrientationFold({ sheet }: { sheet: boolean }) {
   const nominal = sheet ? params.wallThickness : params.strutDiameter;
 
   if (isPerforatedBand(params)) {
-    return <p className="hint">The holes follow the surface, so rotation, stretch and gradient have no effect here.</p>;
+    return <p className="hint">Rotation, stretch and gradient do not apply to these holes.</p>;
   }
+  const turned = !isIdentityLatticeOrientation(params);
   return (
-    <Fold label="Rotation, stretch, gradient">
-      {AXES.map((axis, index) => (
-        <NumberField
-          key={`rotation-${axis}`}
-          id={`lattice-rotation-${axis.toLowerCase()}`}
-          label={`Rotation ${axis}`}
-          unit="°"
-          value={rotation[index]}
-          min={-LATTICE_ROTATION_LIMIT_DEG} max={LATTICE_ROTATION_LIMIT_DEG} step={5}
-          onCommit={(angle) => updateParams({ latticeRotationDeg: withAxis(rotation, index, angle) })}
-        />
-      ))}
-      <p className="hint">Turned about the part's X, then Y, then Z axis.</p>
-      {AXES.map((axis, index) => (
-        <NumberField
-          key={`stretch-${axis}`}
-          id={`lattice-stretch-${axis.toLowerCase()}`}
-          label={`Stretch ${axis}`}
-          unit="×"
-          value={stretch[index]}
-          min={CELL_SCALE_MIN} max={CELL_SCALE_MAX} step={0.25}
-          onCommit={(factor) => updateParams({ cellScale: withAxis(stretch, index, factor) })}
-        />
-      ))}
-      <p className="hint">Makes the cells longer. Walls and struts keep their thickness.</p>
-      {!isIdentityLatticeOrientation(params) && (
+    <Fold label="Rotation, stretch, gradient" note={(turned || params.gradientEnabled) && 'Edited'}>
+      <AxisField
+        id="lattice-rotation"
+        label="Rotation"
+        unit="°"
+        values={rotation}
+        min={-LATTICE_ROTATION_LIMIT_DEG} max={LATTICE_ROTATION_LIMIT_DEG} step={5}
+        info="Turned about the part's X, then Y, then Z axis."
+        onCommit={(latticeRotationDeg) => updateParams({ latticeRotationDeg })}
+      />
+      <AxisField
+        id="lattice-stretch"
+        label="Stretch"
+        unit="×"
+        values={stretch}
+        min={CELL_SCALE_MIN} max={CELL_SCALE_MAX} step={0.25}
+        info="Makes the cells longer. Walls and struts keep their thickness."
+        onCommit={(cellScale) => updateParams({ cellScale })}
+      />
+      {turned && (
         <button
           type="button"
           className="link-button"
@@ -127,15 +116,12 @@ function OrientationFold({ sheet }: { sheet: boolean }) {
           Reset rotation and stretch
         </button>
       )}
-      <label className="check-field">
-        <input
-          id="gradient-enabled"
-          type="checkbox"
-          checked={params.gradientEnabled}
-          onChange={(event) => updateParams({ gradientEnabled: event.target.checked })}
-        />
-        Thicker near the skin
-      </label>
+      <SwitchField
+        id="gradient-enabled"
+        label="Thicker near the skin"
+        checked={params.gradientEnabled}
+        onChange={(gradientEnabled) => updateParams({ gradientEnabled })}
+      />
       {params.gradientEnabled && (
         <SliderField
           id="gradient-strength"
@@ -144,7 +130,7 @@ function OrientationFold({ sheet }: { sheet: boolean }) {
           // One decimal keeps 0.07 from showing as 7.000000000000001.
           value={Math.round(params.gradientStrength * 1000) / 10}
           min={0} max={100} step={5}
-          hint={`${(nominal * (1 + params.gradientStrength)).toFixed(2)} mm at the skin, down to ${nominal} mm about 3 cells in.`}
+          hint={`${(nominal * (1 + params.gradientStrength)).toFixed(2)} mm at the skin, ${nominal} mm about 3 cells in.`}
           onCommit={(percent) => updateParams({ gradientStrength: percent / 100 })}
         />
       )}

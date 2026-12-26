@@ -10,6 +10,8 @@ export const BODY_COLOR = '#2f49d1';
 /** The part before it has a lattice, and faces nobody painted. */
 export const SOURCE_COLOR = '#a9b4c0';
 export const CUT_FACE_COLOR = '#ffffff';
+/** See-through walls have to stand out from what is behind them. */
+export const XRAY_COLOR = { light: '#1c2f9c', dark: '#a9b8ff' };
 
 /** Points with `dot(normal, p) + constant >= 0` stay; the open face looks along `-normal`. */
 export function cutPlane(clip: ClipPlaneState, bounds: THREE.Box3, target = new THREE.Plane()): THREE.Plane {
@@ -173,7 +175,7 @@ export function xrayMaterial(): THREE.ShaderMaterial {
         #include <colorspace_fragment>
       }
     `,
-    uniforms: { uBody: { value: new THREE.Color('#1c2f9c') } },
+    uniforms: { uBody: { value: new THREE.Color(XRAY_COLOR.light) } },
     side: THREE.DoubleSide,
     transparent: true,
     depthWrite: false,

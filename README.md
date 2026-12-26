@@ -139,17 +139,20 @@ lattice you can check and export. On a phone the panel follows the stage in the 
   to keep it as millimetres or convert (from inches, ×10, ×0.1). Open or non-manifold meshes get
   their face normals recomputed and the panel says so plainly; **Close holes** fills the
   boundary loops so the mesh can be used. Your lattice settings survive a change of part.
-- **Try a sample**: a built-in procedural shape (sphere, cube, cylinder, torus, capsule).
+- **Or try a sample**: a built-in procedural shape (sphere, cube, cylinder, torus, capsule).
 - **Open a project**: resume a versioned project with its parameters, embedded source mesh,
   marked faces, validation results, and viewer state. Legacy parameter-only JSON files
   remain supported; malformed or out-of-range values are ignored.
 
 Later, all of these are in the **OpenLattice3D** menu at the top left, with the sample parts,
-undo and redo, camera views, the backdrop, privacy settings and the run log.
+camera views, the backdrop, keyboard shortcuts, privacy settings and the run log. Undo, redo,
+the camera reset and the light/dark switch are at the top right of the stage. The app follows
+the light or dark mode of your system until you switch; switching back to what the system shows
+follows it again. A backdrop you chose yourself stays the same in both.
 
 ### 2. Look inside
 
-- **Cut open** (`1`), **Whole part** (`2`) and **X-ray** (`3`) choose the view. Drag the handle
+- **Cut open** (`1`), **Whole** (`2`) and **X-ray** (`3`) above the part choose the view. Drag the handle
   on the cut, or focus it and use the arrow keys, to move the cut; X, Y, Z and Flip turn it.
 - The numbers below the part are its weight, how much of it is filled, its thinnest wall and
   its sealed voids. A `≈` marks the weight of a live draft. Weights use a typical density for
@@ -162,14 +165,15 @@ undo and redo, camera views, the backdrop, privacy settings and the run log.
 
 - **Lattice**: TPMS sheet (Gyroid, Schwarz P/D, Neovius, IWP), strut (BCC, Octet, Diamond,
   Hexagon, Triangle), or stochastic (Voronoi, Spinodal), with **Cell size** and **Wall** or
-  **Strut**. Rotation, stretch and a density gradient are under **Adjust**.
+  **Strut**. Rotation, stretch and a density gradient are in
+  the fold below them.
 - **Skin**: **Solid** keeps a closed skin of the given thickness, **Open** leaves the lattice
   bare, and **Band** confines it to a band under the surface (hollow inside).
 - **Escape holes**: drainage cylinders along one axis, placed automatically or by clicking the
   part; the list under the control removes single holes.
 - **Faces to keep solid** (imported parts): mark faces with a brush or by the direction they
   point, to keep solid material below them (**Solid**) or a closed skin over them (**Skin**).
-- **Print**: the process, and **Detail**, the size of one sampling step in millimetres. The
+- **Print**: the process (SLS / MJF, SLA / DLP or FDM), and **Detail**, the size of one sampling step in millimetres. The
   line below it estimates time, triangles and memory; warnings say when a wall is too thin for
   the detail, a cell does not fit, or the mesh is open, with a one-click fix where there is one.
   The finest levels run in tiles only and need roughly 1 GB of memory, see
@@ -186,7 +190,7 @@ prisms; switching back restores what you had unless you changed it in the meanti
 
 ### 4. Compare lattices
 
-**Compare lattices** (`4`) shows the part cut open in all twelve lattices, each with its weight,
+**Compare** (`4`) shows the part cut open in all twelve lattices, each with its weight,
 fill and sealed voids, at the settings it would have if you chose it. Moving the cut or a
 setting updates every tile. Click a tile to choose that lattice.
 
@@ -211,7 +215,7 @@ verdict stands under the export buttons and leads to the checks:
   trapped-powder warning for any void that is still enclosed, escape holes or not. Zero-volume
   slivers are listed as negligible.
 
-**Compare two runs**: pin a result, change settings, generate again, and flip the stage between
+**Compare runs**: pin a result, change settings, generate again, and flip the stage between
 the pinned and current runs; the panel lists what differs.
 
 ### 6. Export
@@ -219,7 +223,7 @@ the pinned and current runs; the panel lists what differs.
 - **3MF**: indexed triangle mesh in a standards-based, millimetre-unit 3MF package
 - **STL**: binary STL of the lattice result (outward-oriented triangles)
 - **OBJ**: indexed Wavefront OBJ geometry (STL and OBJ do not declare units)
-- **Project with part and settings**: a resumable project with its source geometry and
+- **Project (part and settings)**: a resumable project with its source geometry and
   workspace state
 
 Every project carries a versioned 32-bit generation seed. Repeated generation with the same

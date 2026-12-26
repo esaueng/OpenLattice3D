@@ -1,14 +1,14 @@
 import { effectiveVariant } from '../../geometry/perforation';
 import { useStore } from '../../store/useStore';
-import { NumberField, PanelGroup, Segmented, SelectField, SliderField } from './controls';
-import { XIcon } from '../icons';
+import { NumberField, PanelGroup, Segmented, SliderField, SwitchField } from './controls';
+import { BandSkinIcon, OpenSkinIcon, SolidSkinIcon, XIcon } from '../icons';
 import { skinName } from '../pinned-run-diff';
 import { FacesFold } from './FacesFold';
 
 const SKINS = [
-  { value: 'solid', label: 'Solid', title: 'A closed skin around the lattice. The part keeps its outer surface.' },
-  { value: 'open', label: 'Open', title: 'No skin. The lattice runs out to the outline of the part.' },
-  { value: 'band', label: 'Band', title: 'Lattice only in a band under the surface. The inside stays hollow.' },
+  { value: 'solid', label: 'Solid', title: 'Closed outer surface', icon: <SolidSkinIcon size={22} /> },
+  { value: 'open', label: 'Open', title: 'Bare lattice, no skin', icon: <OpenSkinIcon size={22} /> },
+  { value: 'band', label: 'Band', title: 'Lattice under the surface, hollow inside', icon: <BandSkinIcon size={22} /> },
 ] as const;
 
 export function SkinSection() {
@@ -25,6 +25,7 @@ export function SkinSection() {
         options={SKINS}
         onChange={(next) => updateParams({ noShell: next === 'open', surfaceOnly: next === 'band' })}
       />
+      <p className="choice-about">{SKINS.find((entry) => entry.value === skin)?.title}</p>
       {skin === 'solid' && (
         <SliderField
           key="solid"
@@ -44,11 +45,9 @@ export function SkinSection() {
           unit="mm"
           value={params.surfaceDepth}
           min={1} max={50} step={0.5}
-          hint="The inside stays hollow."
           onCommit={(surfaceDepth) => updateParams({ surfaceDepth })}
         />
       )}
-      {skin === 'open' && <p className="hint">The lattice runs out to the outline of the part.</p>}
       {skin === 'solid' && effectiveVariant(params) === 'shell_core' && <EscapeHoles />}
       {imported && <FacesFold />}
     </PanelGroup>
@@ -74,29 +73,22 @@ function EscapeHoles() {
   const placing = selectionMode === 'place_hole';
   const centers = params.escapeHoleManualCenters;
 
-  const toggle = () => {
-    if (params.escapeHoles && placing) setSelectionMode('none');
-    updateParams({ escapeHoles: !params.escapeHoles });
+  const toggle = (escapeHoles: boolean) => {
+    if (!escapeHoles && placing) setSelectionMode('none');
+    updateParams({ escapeHoles });
   };
 
   return (
     <>
-      <div className="field">
-        <span id="escape-holes-label">Escape holes</span>
-        <button
-          type="button"
-          id="escape-holes"
-          className="link-button"
-          aria-pressed={params.escapeHoles}
-          aria-describedby="escape-holes-label"
-          title="Holes straight through the part, so loose powder or resin can get out."
-          onClick={toggle}
-        >
-          {params.escapeHoles ? 'Remove' : 'Add'}
-        </button>
-      </div>
+      <SwitchField
+        id="escape-holes"
+        label="Escape holes"
+        checked={params.escapeHoles}
+        info="Holes straight through the part, so loose powder or resin can get out."
+        onChange={toggle}
+      />
       {params.escapeHoles && (
-        <div className="field-set" role="group" aria-labelledby="escape-holes-label">
+        <div className="field-set" role="group" aria-label="Escape holes">
           <NumberField
             id="escape-hole-diameter"
             label="Diameter"
@@ -105,16 +97,17 @@ function EscapeHoles() {
             min={0.5} max={50} step={0.5}
             onCommit={(escapeHoleDiameter) => updateParams({ escapeHoleDiameter })}
           />
-          <SelectField
-            id="escape-hole-axis"
-            label="Along"
-            value={params.escapeHoleAxis}
-            options={AXIS_OPTIONS}
-            onChange={(escapeHoleAxis) => updateParams({ escapeHoleAxis })}
-          />
-          <SelectField
-            id="escape-hole-placement"
-            label="Position"
+          <div className="field">
+            <span aria-hidden="true">Along</span>
+            <Segmented
+              label="Hole direction"
+              value={params.escapeHoleAxis}
+              options={AXIS_OPTIONS}
+              onChange={(escapeHoleAxis) => updateParams({ escapeHoleAxis })}
+            />
+          </div>
+          <Segmented
+            label="Hole position"
             value={params.escapeHolePlacement}
             options={PLACEMENT_OPTIONS}
             onChange={(escapeHolePlacement) => {

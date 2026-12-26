@@ -67,15 +67,15 @@ export function StageNumbers() {
   return (
     <div className="numbers" role="group" aria-label="Lattice in numbers">
       <Number big approximate={approximate} quantity={volumeMm3 === null ? null : partMass(volumeMm3, formParams)}>
-        {volumeMm3 === null ? 'The surface is open, so it has no weight'
-          : solid ? `down from ${quantityText(solid)} solid${inMaterial}` : inMaterial.trim() || 'at the density you set'}
+        {volumeMm3 === null ? 'open surface, no weight'
+          : solid ? `vs ${quantityText(solid)} solid${inMaterial}` : inMaterial.trim() || 'at the density you set'}
       </Number>
       <Number quantity={fraction === null ? null : { value: String(Math.round(fraction * 100)), unit: '%' }}>filled</Number>
       <Number
         quantity={thinnest && { value: thinnest.mm.toFixed(thinnest.measured ? 2 : 1), unit: 'mm' }}
         warn={thinnest !== null && thinnest.mm < needs}
       >
-        {thinnest && !thinnest.measured ? 'thinnest as set' : 'thinnest'}, needs {needs}
+        {thinnest && !thinnest.measured ? 'thinnest as set' : 'thinnest'}, min {needs}
       </Number>
       <Number quantity={voids === null ? null : { value: voids.toLocaleString(), unit: '' }} warn={Boolean(voids)}>
         sealed {voids === 1 ? 'void' : 'voids'}{holes && <>. <ActionButton action={holes} /></>}

@@ -1,27 +1,33 @@
-// Everything that is not about shaping the lattice: files, camera, backdrop, privacy, links.
+// Everything that is not about shaping the lattice: files and views, then what is rarely needed, folded.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useModelImport } from '../../hooks/useModelImport';
 import { useResultExport } from '../../hooks/useResultExport';
+import { useStageBackground } from '../../hooks/useStageBackground';
 import { useStore, type CameraPreset } from '../../store/useStore';
 import { AnalyticsConsent } from '../AnalyticsConsent';
 import { ConfirmButton } from '../ConfirmButton';
-import { ChevronDownIcon } from '../icons';
+import { DEFAULT_VIEWER_BACKGROUND } from '../../utils/viewer-color';
+import { ChevronDownIcon, LogoMark } from '../icons';
+import { Fold, SwitchField } from '../panel/controls';
 import { SampleParts } from './SampleParts';
 
 const CAMERA_VIEWS: readonly { preset: CameraPreset; label: string }[] = [
-  { preset: 'cut', label: 'Facing the cut' },
-  { preset: 'iso', label: 'Isometric' },
+  { preset: 'cut', label: 'Cut' },
+  { preset: 'iso', label: 'Iso' },
   { preset: 'z', label: 'Top' },
   { preset: 'y', label: 'Front' },
   { preset: 'x', label: 'Right' },
 ];
 
 const SHORTCUTS: readonly [string, string][] = [
-  ['G', 'Generate full detail'],
-  ['1, 2, 3', 'Cut open, whole part, X-ray'],
-  ['4', 'Compare lattices'],
-  ['H', 'Reset the camera'],
-  ['Ctrl or ⌘ Z', 'Undo, with Shift to redo'],
+  ['Generate', 'G'],
+  ['Cut open', '1'],
+  ['Whole', '2'],
+  ['X-ray', '3'],
+  ['Compare', '4'],
+  ['Reset the camera', 'H'],
+  ['Undo', 'Ctrl or ⌘ Z'],
+  ['Redo', 'Ctrl or ⌘ Shift Z'],
 ];
 
 export function AppMenu({ onShowLog }: { onShowLog: () => void }) {
@@ -67,9 +73,10 @@ export function AppMenu({ onShowLog }: { onShowLog: () => void }) {
         aria-controls={open ? 'app-menu' : undefined}
         onClick={() => setOpen((value) => !value)}
       >
-        OpenLattice3D
+        <LogoMark />
+        <span className="brand-name">OpenLattice<span>3D</span></span>
         <span className="visually-hidden"> menu</span>
-        <ChevronDownIcon size={13} />
+        <ChevronDownIcon size={14} />
       </button>
       {open && (
         <div ref={menu} id="app-menu" className="menu" role="dialog" aria-label="Menu">
@@ -86,53 +93,48 @@ function MenuContents({ intake, close, onShowLog }: {
   onShowLog: () => void;
 }) {
   const hasPart = useStore((s) => s.originalMesh !== null || s.sphereMode);
-  const undoSelection = useStore((s) => s.undoSelection);
-  const redoSelection = useStore((s) => s.redoSelection);
-  const canUndo = useStore((s) => s.selectionUndo.length > 0);
-  const canRedo = useStore((s) => s.selectionRedo.length > 0);
   const { saveProject } = useResultExport();
   const run = (action: () => void) => () => { action(); close(); };
 
   return (
     <>
-      <MenuGroup>
+      <div className="menu-group menu-items">
         <button type="button" onClick={run(intake.pickModel)}>Open a part…</button>
         <button type="button" onClick={run(intake.pickProject)}>Open a project…</button>
-        {hasPart && <button type="button" onClick={run(saveProject)}>Save the project</button>}
+        {hasPart && <button type="button" onClick={run(saveProject)}>Save project</button>}
         {hasPart && <ConfirmButton action="Start over" className="" onConfirm={run(intake.startOver)} />}
-      </MenuGroup>
+      </div>
       {hasPart && (
         <>
           <MenuGroup title="Sample parts"><SampleParts onPick={close} /></MenuGroup>
-          <MenuGroup>
-            <button type="button" disabled={!canUndo} onClick={undoSelection}>Undo</button>
-            <button type="button" disabled={!canRedo} onClick={redoSelection}>Redo</button>
-          </MenuGroup>
-          <MenuGroup title="Camera"><CameraItems close={close} /></MenuGroup>
-          <MenuGroup title="Stage"><StageItems /></MenuGroup>
+          <MenuGroup title="View"><CameraItems close={close} /><StageItems /></MenuGroup>
         </>
       )}
-      <MenuGroup title="Shortcuts">
-        <dl className="shortcuts">
-          {SHORTCUTS.map(([keys, action]) => <div key={keys}><dt>{keys}</dt><dd>{action}</dd></div>)}
-        </dl>
-      </MenuGroup>
-      <MenuGroup><AnalyticsConsent /></MenuGroup>
-      <MenuGroup>
-        <button type="button" onClick={run(onShowLog)}>Run log</button>
-        <a href="https://form.esauengineering.com/feedback-openlattice3d" target="_blank" rel="noreferrer">Send feedback</a>
-        <a href="https://github.com/esaueng/OpenLattice3D" target="_blank" rel="noreferrer">Source on GitHub</a>
-        <a href="/licenses.txt" target="_blank" rel="noreferrer">Licenses</a>
-        <a href="https://ko-fi.com/esau" target="_blank" rel="noreferrer">Buy me a coffee</a>
-      </MenuGroup>
+      <div className="menu-group menu-folds">
+        <Fold label="Keyboard shortcuts">
+          <dl className="shortcuts">
+            {SHORTCUTS.map(([action, keys]) => <div key={keys}><dt>{action}</dt><dd><kbd>{keys}</kbd></dd></div>)}
+          </dl>
+        </Fold>
+        <Fold label="Privacy &amp; data"><AnalyticsConsent /></Fold>
+        <Fold label="Help &amp; about">
+          <div className="menu-items">
+            <button type="button" onClick={run(onShowLog)}>Run log</button>
+            <a href="https://form.esauengineering.com/feedback-openlattice3d" target="_blank" rel="noreferrer">Send feedback</a>
+            <a href="https://github.com/esaueng/OpenLattice3D" target="_blank" rel="noreferrer">Source on GitHub</a>
+            <a href="/licenses.txt" target="_blank" rel="noreferrer">Licenses</a>
+            <a href="https://ko-fi.com/esau" target="_blank" rel="noreferrer">Buy me a coffee</a>
+          </div>
+        </Fold>
+      </div>
     </>
   );
 }
 
-function MenuGroup({ title, children }: { title?: string; children: ReactNode }) {
+function MenuGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="menu-group">
-      {title && <h2>{title}</h2>}
+      <h2>{title}</h2>
       {children}
     </div>
   );
@@ -141,7 +143,7 @@ function MenuGroup({ title, children }: { title?: string; children: ReactNode })
 function CameraItems({ close }: { close: () => void }) {
   const requestCameraView = useStore((s) => s.requestCameraView);
   return (
-    <div className="menu-grid">
+    <div className="menu-cameras" role="group" aria-label="Camera">
       {CAMERA_VIEWS.map(({ preset, label }) => (
         <button key={preset} type="button" className="button" onClick={() => { requestCameraView(preset); close(); }}>{label}</button>
       ))}
@@ -152,18 +154,21 @@ function CameraItems({ close }: { close: () => void }) {
 function StageItems() {
   const showGrid = useStore((s) => s.showBuildPlateGrid);
   const setShowGrid = useStore((s) => s.setShowBuildPlateGrid);
-  const background = useStore((s) => s.viewerBackground);
+  const chosen = useStore((s) => s.viewerBackground);
+  const background = useStageBackground();
   const setBackground = useStore((s) => s.setViewerBackground);
   return (
     <>
-      <label className="check-field">
-        <input type="checkbox" checked={showGrid} onChange={(event) => setShowGrid(event.target.checked)} />
-        Grid under the part
-      </label>
-      <label className="field">
-        Backdrop
-        <input type="color" value={background} onChange={(event) => setBackground(event.target.value)} />
-      </label>
+      <SwitchField id="show-grid" label="Grid under the part" checked={showGrid} onChange={setShowGrid} />
+      <div className="field">
+        <label htmlFor="backdrop">Backdrop</label>
+        <span className="field-value">
+          {chosen !== DEFAULT_VIEWER_BACKGROUND && (
+            <button type="button" className="link-button" onClick={() => setBackground(DEFAULT_VIEWER_BACKGROUND)}>Reset</button>
+          )}
+          <input id="backdrop" type="color" value={background} onChange={(event) => setBackground(event.target.value)} />
+        </span>
+      </div>
     </>
   );
 }

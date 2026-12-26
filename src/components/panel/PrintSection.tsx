@@ -6,9 +6,9 @@ import type { ProcessPreset } from '../../types/project';
 import { partMaterial, PROCESSES } from '../../utils/material';
 import { modelExtents } from '../../utils/model-summary';
 import { buildPreflight, detailMm, formatDetail, formatPreflight, MIN_RESOLUTION_LEVEL } from '../../utils/preflight';
-import { Fold, NumberField, PanelGroup, SelectField, Slider } from './controls';
+import { Fold, NumberField, PanelGroup, Segmented, SelectField, Slider } from './controls';
 
-const PROCESS_OPTIONS = (Object.keys(PROCESSES) as ProcessPreset[]).map((value) => ({ value, label: PROCESSES[value].label }));
+const PROCESS_OPTIONS = (Object.keys(PROCESSES) as ProcessPreset[]).map((value) => ({ value, label: PROCESSES[value].name, title: PROCESSES[value].label }));
 
 const THIN_FILTERS = [
   { value: '0', label: 'Keep all' },
@@ -34,7 +34,7 @@ export function PrintSection() {
 
   return (
     <PanelGroup title="Print">
-      <SelectField id="process-preset" label="Process" value={params.processPreset} options={PROCESS_OPTIONS} onChange={setProcessPreset} />
+      <Segmented id="process-preset" label="Process" value={params.processPreset} options={PROCESS_OPTIONS} onChange={setProcessPreset} />
       <div className="slider-field">
         <label id="export-resolution-label" htmlFor="export-resolution">Detail</label>
         <span className="slider-value"><output htmlFor="export-resolution">{detail.replace(' mm', '')}</output><span className="slider-unit">mm</span></span>
@@ -46,7 +46,7 @@ export function PrintSection() {
           text={detail}
           onChange={(index) => updateParams({ exportResolution: index + MIN_RESOLUTION_LEVEL })}
         />
-        <p className="hint">{formatPreflight(preflight)}.</p>
+        <p className="hint">{formatPreflight(preflight)}</p>
       </div>
       {preflight.warnings.map((warning) => (
         <div key={warning.message} className={`notice is-${warning.level === 'block' ? 'bad' : 'warn'}`} role={warning.level === 'block' ? 'alert' : undefined}>
@@ -87,7 +87,7 @@ function LimitsFold({ limit }: { limit: string | null }) {
         unit="mm"
         value={params.toleranceMm}
         min={0.05} max={2} step={0.05}
-        hint="How far the outer surface may be from the part."
+        info="How far the outer surface may be from the part."
         onCommit={(toleranceMm) => updateParams({ toleranceMm })}
       />
       <SelectField
@@ -104,16 +104,14 @@ function LimitsFold({ limit }: { limit: string | null }) {
         unit="g/cm³"
         value={params.materialDensityGPerCm3}
         min={0} max={100} step={0.01}
-        hint={params.materialDensityGPerCm3 > 0
-          ? 'Set to 0 for the typical density of the process.'
-          : `At 0, weights use ${typical.gPerCm3} g/cm³, typical for ${typical.material}.`}
+        info={`At 0, weights use ${typical.gPerCm3} g/cm³, typical for ${typical.material}.`}
         onCommit={(materialDensityGPerCm3) => updateParams({ materialDensityGPerCm3 })}
       />
       <div className="field">
-        <span>Seed {formatGenerationSeed(generationSeed)}</span>
+        <span title="Changes the pattern of Voronoi and Spinodal only.">Seed <span className="seed">{formatGenerationSeed(generationSeed)}</span></span>
         <button type="button" className="link-button" disabled={generating} onClick={intake.reseed}>New seed</button>
       </div>
-      <p className="hint">Changes the pattern of Voronoi and Spinodal only.</p>
+      <p className="hint">For Voronoi and Spinodal.</p>
     </Fold>
   );
 }

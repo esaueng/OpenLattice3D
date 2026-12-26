@@ -29,7 +29,7 @@ function UseLattice() {
   return (
     <>
       <button type="button" className="primary" onClick={() => setComparing(false)}>Use {latticeName(type)}</button>
-      <p>Click a lattice to choose it.</p>
+      <p>Click a picture to choose another.</p>
     </>
   );
 }
@@ -50,8 +50,8 @@ function Generate({ onStart }: { onStart: () => void }) {
         {blocked ? 'Generate anyway' : 'Generate full detail'}
       </button>
       <p>
-        {shown?.kind === 'draft' ? "You're looking at a live draft."
-          : shown?.kind === 'result' ? "You're looking at the last full lattice."
+        {shown?.kind === 'draft' ? 'Live draft. Generate to check and export it.'
+          : shown?.kind === 'result' ? 'Settings changed. Generate again to update.'
             : 'Needed before you can export.'}
       </p>
     </>

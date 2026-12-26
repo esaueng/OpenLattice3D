@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DARK_VIEWER_BACKGROUND,
   DEFAULT_VIEWER_BACKGROUND,
   isDarkColor,
   normalizeViewerBackground,
+  stageBackground,
   parseViewerBackground,
 } from './viewer-color';
 
@@ -21,6 +23,13 @@ describe('viewer background colors', () => {
   ])('rejects non-color CSS value %j', (value) => {
     expect(parseViewerBackground(value)).toBeUndefined();
     expect(normalizeViewerBackground(value)).toBe(DEFAULT_VIEWER_BACKGROUND);
+  });
+
+  it('lets the default follow the theme and keeps a chosen colour', () => {
+    expect(stageBackground(DEFAULT_VIEWER_BACKGROUND, 'light')).toBe(DEFAULT_VIEWER_BACKGROUND);
+    expect(stageBackground(DEFAULT_VIEWER_BACKGROUND, 'dark')).toBe(DARK_VIEWER_BACKGROUND);
+    expect(isDarkColor(DARK_VIEWER_BACKGROUND)).toBe(true);
+    expect(stageBackground('#a1b2c3', 'dark')).toBe('#a1b2c3');
   });
 
   it('knows which backdrops need light text', () => {

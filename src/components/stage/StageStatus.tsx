@@ -6,10 +6,10 @@ import { useStore } from '../../store/useStore';
 import { KEEP_IN_COLOR, KEEP_OUT_COLOR } from '../face-colors';
 
 const PROBLEMS: Record<DraftProblem, string> = {
-  'too-fine': 'These walls are too thin for a live draft. Generate full detail to see them.',
-  'too-slow': 'A live draft takes too long here. Generate full detail to see it.',
+  'too-fine': 'Too fine for a live draft. Generate to see it.',
+  'too-slow': 'Too large for a live draft. Generate to see it.',
   empty: 'Nothing is left of the part at these settings.',
-  failed: 'The live draft failed. Generate full detail to see it.',
+  failed: 'The live draft failed. Generate to see it.',
 };
 
 export function StageStatus() {
@@ -30,9 +30,9 @@ export function StageStatus() {
     <div className="stage-status">
       <div role="status">
         {!marking && problem && <p>{PROBLEMS[problem]}</p>}
-        {!marking && keepsThinFeatures && <p>This draft still has features under {limit} mm. Generate full detail to remove them.</p>}
-        {!marking && shown?.kind === 'result' && shown.pinned && <p>This is the pinned run.</p>}
-        {sessionRestored && restoredPart && !hasResult && <p>Settings kept from your last visit.</p>}
+        {!marking && keepsThinFeatures && <p>Features under {limit} mm go when you generate.</p>}
+        {!marking && shown?.kind === 'result' && shown.pinned && <p>Pinned run</p>}
+        {sessionRestored && restoredPart && !hasResult && <p>Restored from your last visit.</p>}
       </div>
       {/* Not announced: it comes and goes with every move of a slider. */}
       {!marking && drafting && <p className="stage-drafting" aria-hidden="true">Drafting</p>}
@@ -46,7 +46,7 @@ function Marking() {
   const setSelectionMode = useStore((s) => s.setSelectionMode);
   return (
     <>
-      <p>{placing ? 'Click the part where a hole should go through.' : 'Drag over the part to mark faces.'}</p>
+      <p>{placing ? 'Click the part to place a hole.' : 'Drag over the part to mark faces.'}</p>
       {!placing && (
         <ul className="face-legend" aria-label="Face colours">
           <li><span className="face-dot" style={{ background: KEEP_IN_COLOR }} aria-hidden="true" />Solid</li>

@@ -6,7 +6,7 @@ import { cutFacing } from './cut-material';
 export const STAGE_FOV_DEG = 30;
 export const WORLD_UP = new THREE.Vector3(0, 0, 1);
 
-/** Part of the stage kept clear of the title, the numbers and the edges, in CSS pixels. */
+/** Part of the stage kept clear of the title, the view switch, the numbers and the edges, in CSS pixels. */
 export interface StageInsets {
   left: number;
   right: number;
@@ -24,7 +24,7 @@ export const NARROW_STAGE_PX = 640;
 
 export function stageInsets({ width, height }: StageSize): StageInsets {
   if (width < NARROW_STAGE_PX) return { left: 20, right: 20, top: Math.min(96, height * 0.24), bottom: 16 };
-  return { left: Math.min(220, width * 0.24), right: 36, top: 36, bottom: Math.min(156, height * 0.22) };
+  return { left: 40, right: 40, top: Math.min(124, height * 0.2), bottom: Math.min(124, height * 0.2) };
 }
 
 /** Direction from the part to the camera, and which way is up on screen. */
