@@ -1081,7 +1081,8 @@ input[type='number'][aria-invalid='true'] { outline-color: var(--bad); }
 
   .stage-status { justify-items: start; max-width: none; text-align: left; }
 
-  .stage-grid-scale { top: 58px; right: 18px; }
+  /* The foot of the canvas: a long part name takes the whole width above. */
+  .stage-grid-scale { top: calc(max(54svh, 300px) - 28px); right: 18px; }
 
   .views { justify-items: stretch; }
 

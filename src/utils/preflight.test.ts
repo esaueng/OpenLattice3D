@@ -12,7 +12,7 @@ describe('preflight', () => {
     expect(p.voxelMm).toBeCloseTo(58 / 120, 6);
     // The shipped defaults put two voxels across the 1.0 mm wall on the sample sphere.
     expect(p.warnings).toEqual([]);
-    expect(formatPreflight(p)).toMatch(/^About 1 s, 626 k triangles, \d+ MB of memory$/);
+    expect(formatPreflight(p)).toMatch(/^About 1 s, 625 k triangles, \d+ MB of memory$/);
   });
 
   it('offers the lowest resolution that resolves an under-resolved wall', () => {
@@ -103,7 +103,7 @@ describe('preflight', () => {
     expect(p.grid).toBe(312);
     expect(p.warnings.map((w) => w.level)).toEqual(['warn']);
     expect(p.warnings[0].message).toMatch(/^Large run: about 4\.2 M triangles and roughly 0\.9 GB of memory\..*5,000,000 triangles\.$/);
-    expect(formatPreflight(p)).toMatch(/^About 3 s, 4\.2 M triangles, 864 MB of memory$/);
+    expect(formatPreflight(p)).toMatch(/^About 3 s, 4\.2 M triangles, 863 MB of memory$/);
   });
 
   it('blocks a tiled level whose estimated mesh exceeds the triangle budget', () => {

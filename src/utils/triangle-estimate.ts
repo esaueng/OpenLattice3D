@@ -4,21 +4,24 @@ import { isPerforatedBand } from '../geometry/perforation';
 import type { LatticeParams, LatticeType } from '../types/project';
 import { effectiveCellSizes, type ModelExtents } from './model-summary';
 
-// Fitted to 240 marching-cubes runs: the five sample parts, every lattice type,
-// the three skins, cells of 5 to 10 mm, walls of 0.8 to 1.4 mm and bands of 2.5
-// to 8 mm. Nine in ten runs come within about 27% of the estimate, the worst
-// within 1.6 times. All are triangles per voxel face of the part's outer surface.
-const SOLID_SKIN = 3.3;
-const OPEN_SKIN = 2.7;
-const BAND_SKIN = 1.5;
-/** Outer and inner face of a perforated band, less its holes, plus their walls. */
-const PERFORATED_BAND = 6;
+// Fitted to 340 marching-cubes runs: the five sample parts, every lattice type,
+// the three skins, solid skins of 0.8 to 10 mm, cells of 5 to 10 mm, walls of
+// 0.8 to 1.4 mm and bands of 2.5 to 8 mm. Nine in ten runs come within about 30%
+// of the estimate, the worst within 1.7 times. All are triangles per voxel face
+// of the part's outer surface.
+const SOLID_SKIN = 2;
+/** The inner side of a solid skin and the lattice cut off there, per face of the core. */
+const CORE_SKIN = 3.4;
+const OPEN_SKIN = 2.4;
+const BAND_SKIN = 1.2;
+/** Outer and inner face of a perforated band, less its holes, plus their walls and edges. */
+const PERFORATED_BAND = 7;
 
 /** Added per cell (sheets), or per strut width over cell² (struts), of lattice depth. */
 const LATTICE: Record<LatticeType, number> = {
-  gyroid: 14.7, schwarzP: 11.3, schwarzD: 17.3, neovius: 11.3, iwp: 14.8, spinodal: 10.5,
-  voronoi: 7.7, hexagon: 5.6, triangle: 7.9,
-  bcc: 43, octet: 69.7, diamond: 33,
+  gyroid: 15.7, schwarzP: 12.1, schwarzD: 18.7, neovius: 12.2, iwp: 15.9, spinodal: 11.1,
+  voronoi: 8.2, hexagon: 5.7, triangle: 8.4,
+  bcc: 45.3, octet: 75.9, diamond: 34.6,
 };
 const STRUTS: ReadonlySet<LatticeType> = new Set(['bcc', 'octet', 'diamond']);
 
@@ -44,9 +47,11 @@ export function estimateRunTriangles(params: LatticeParams, extents: ModelExtent
 
 function trianglesPerFace(params: LatticeParams, meanDepth: number): number {
   if (isPerforatedBand(params)) return PERFORATED_BAND;
-  const { latticeType, strutDiameter, surfaceOnly, surfaceDepth, noShell } = params;
-  const skin = surfaceOnly ? BAND_SKIN : noShell ? OPEN_SKIN : SOLID_SKIN;
-  const depth = surfaceOnly ? Math.min(surfaceDepth, meanDepth) : meanDepth;
+  const { latticeType, strutDiameter, surfaceOnly, surfaceDepth, noShell, shellThickness } = params;
+  // A solid skin leaves a smaller core. A compact part is about three mean depths to its middle.
+  const core = surfaceOnly || noShell ? 1 : Math.max(0, 1 - shellThickness / (3 * meanDepth));
+  const skin = surfaceOnly ? BAND_SKIN : noShell ? OPEN_SKIN : SOLID_SKIN + CORE_SKIN * core ** 2;
+  const depth = surfaceOnly ? Math.min(surfaceDepth, meanDepth) : meanDepth * core ** 3;
   const cell = effectiveCellSizes(params.cellSize, params.cellScale).volumeEquivalent;
   return skin + LATTICE[latticeType] * depth * (STRUTS.has(latticeType) ? strutDiameter / cell ** 2 : 1 / cell);
 }

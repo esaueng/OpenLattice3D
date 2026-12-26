@@ -35,6 +35,8 @@ describe('estimateRunTriangles', () => {
     ['the defaults', 'sphere', {}],
     ['small cells', 'sphere', { cellSize: 5 }],
     ['a thin ring', 'torus', {}],
+    ['a thick skin', 'cube', { shellThickness: 10, cellSize: 5 }],
+    ['a skin that leaves no core', 'torus', { shellThickness: 10 }],
     ['struts', 'cylinder', { latticeType: 'octet' }],
     ['no skin', 'cube', { latticeType: 'schwarzD', noShell: true }],
     ['a hollow band', 'sphere', { surfaceOnly: true, surfaceDepth: 3 }],
