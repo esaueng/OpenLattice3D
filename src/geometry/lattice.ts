@@ -1266,7 +1266,9 @@ function basisFromNormal(n: Vec3): { t: Vec3; b: Vec3; n: Vec3 } {
   return { t, b, n: normal };
 }
 
-interface PerforationHole {
+export interface PerforationHole {
+  /** Position in the sample list. */
+  index: number;
   pos: Vec3;
   tangent: Vec3;
   bitangent: Vec3;
@@ -1274,25 +1276,32 @@ interface PerforationHole {
   circumRadius: number;
 }
 
+export interface PerforationIndex {
+  /** Half the length of every hole along its axis (mm). */
+  halfDepth: number;
+  /** The holes that can reach a point. The array is shared; do not change it. */
+  near: (x: number, y: number, z: number) => readonly PerforationHole[];
+}
+
 /**
- * Signed distance to the union of polygon prisms centred on the samples and
- * running along their normals. Holes farther than one hash cell away are not
- * evaluated, so a cell is at least as long as a hole reaches from its sample.
+ * The holes cut at these samples, found by position. Holes farther than one
+ * hash cell away are left out, so a cell is at least as long as a hole reaches
+ * from its sample.
  */
-function buildPerforationSdf(
+export function indexPerforations(
   samples: readonly SurfaceHexSample[],
   geometry: PerforationGeometry,
   cellSize: number,
-): (x: number, y: number, z: number) => number {
-  if (samples.length === 0) return () => Infinity;
-  const { bandDepth, circumRadius, sides } = geometry;
+): PerforationIndex {
+  const { bandDepth, circumRadius } = geometry;
   // Holes overshoot the band on both sides so they always cut clean through it.
   const halfDepth = bandDepth * 1.1;
   const cell = Math.max(cellSize, Math.hypot(halfDepth, circumRadius));
   const buckets = new Map<string, PerforationHole[]>();
-  for (const sample of samples) {
+  samples.forEach((sample, index) => {
     const { t, b, n } = basisFromNormal(sample.normal);
     const hole: PerforationHole = {
+      index,
       pos: sample.pos,
       tangent: t,
       bitangent: b,
@@ -1303,7 +1312,7 @@ function buildPerforationSdf(
     const bucket = buckets.get(key);
     if (bucket) bucket.push(hole);
     else buckets.set(key, [hole]);
-  }
+  });
 
   // Samples are read in grid order, so nearly every lookup repeats the last cell.
   const nearby = new Map<string, PerforationHole[]>();
@@ -1328,9 +1337,25 @@ function buildPerforationSdf(
     return holes;
   };
 
+  return {
+    halfDepth,
+    near: (x, y, z) => holesNear(Math.floor(x / cell), Math.floor(y / cell), Math.floor(z / cell)),
+  };
+}
+
+/** Signed distance to the union of polygon prisms centred on the samples and running along their normals. */
+function buildPerforationSdf(
+  samples: readonly SurfaceHexSample[],
+  geometry: PerforationGeometry,
+  cellSize: number,
+): (x: number, y: number, z: number) => number {
+  if (samples.length === 0) return () => Infinity;
+  const { sides } = geometry;
+  const { halfDepth, near } = indexPerforations(samples, geometry, cellSize);
+
   return (x, y, z) => {
     let minD = Infinity;
-    for (const hole of holesNear(Math.floor(x / cell), Math.floor(y / cell), Math.floor(z / cell))) {
+    for (const hole of near(x, y, z)) {
       const dx = x - hole.pos[0], dy = y - hole.pos[1], dz = z - hole.pos[2];
       const axial = Math.abs(dx * hole.normal[0] + dy * hole.normal[1] + dz * hole.normal[2]) - halfDepth;
       if (axial >= minD) continue;

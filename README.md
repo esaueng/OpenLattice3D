@@ -248,6 +248,7 @@ src/
     mesh-topology.ts        # Edge topology, manifold defects, connected components
     marching-cubes.ts       # Marching cubes iso-surface extraction
     mesh-repair.ts          # Post-generation cleanup: closes marching-cubes cracks and tile seams
+    sharp-perforations.ts   # Puts the sharp hole edges back into perforated bands
     morphology.ts           # Thin-section opening on the sampled field before extraction
     lattice.ts              # Lattice SDFs + combined shell/core/surface builders
     validation.ts           # Deviation, thickness, manifold, connectivity checks

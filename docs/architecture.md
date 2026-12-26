@@ -83,7 +83,10 @@ Three production paths are supported:
   single-worker grid and are merged back in grid order, so their output is
   byte-identical to `cpu-single`.
 - `cpu-single` handles perforated hex/triangle bands, thin-section
-  filtering without the kernel, and serves as the universal fallback.
+  filtering without the kernel, and serves as the universal fallback. After
+  extraction, `sharp-perforations.ts` puts back the edges of a perforated band
+  that marching cubes cuts off, from the band's own faces. It leaves the mesh
+  alone when thin features were removed, which rounds those edges on purpose.
 
 An inactive WebGPU placeholder was removed. Its reinstatement gates and a full
 GPU marching-cubes design live under `docs/performance/`.

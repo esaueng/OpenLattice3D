@@ -82,7 +82,7 @@ function hashVertex(x: number, y: number, z: number): number {
   return h ^ (h >>> 16);
 }
 
-interface WeldedVertices {
+export interface WeldedVertices {
   /** Vertex id per corner, assigned in first-occurrence order. */
   ids: Int32Array;
   /** First corner that produced each vertex id. */
@@ -98,7 +98,11 @@ interface WeldedVertices {
  * The interleaved [x, y, z, id] table keeps a probe on one cache line, and ids
  * follow first occurrence exactly as an insertion-ordered Map would.
  */
-function weldVertices(positions: Float32Array, triCount: number, work: RepairWorkCounters): WeldedVertices {
+export function weldVertices(
+  positions: Float32Array,
+  triCount: number,
+  work: RepairWorkCounters = { corners: 0, weldProbes: 0, edgeVisits: 0, loopSteps: 0 },
+): WeldedVertices {
   const bits = new Uint32Array(positions.buffer, positions.byteOffset, positions.length);
   const corners = triCount * 3;
   const ids = new Int32Array(corners);

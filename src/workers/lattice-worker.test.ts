@@ -106,6 +106,31 @@ describe('generation worker with the kernel', () => {
     expect(result!.vertexNormals).toHaveLength(mesh.triCount * 9);
   });
 
+  it.each([[0, true], [3, false]])('gives perforated bands sharp edges unless thin features are removed: filter %s mm', async (thinSectionFilter, sharp) => {
+    const settings = params({
+      latticeType: 'hexagon', variant: 'implicit_conformal', surfaceOnly: true, surfaceDepth: 4, cellSize: 10, strutDiameter: 4, thinSectionFilter,
+    });
+    const { result, messages } = await (await startWorker(true)).generate({
+      params: settings, resolution: 64, generationSeed: 3, sampleShape: 'sphere', sphereRadius: 25,
+    });
+    expect(result?.triCount, messages.join('\n')).toBeGreaterThan(1000);
+    expect(result!.thinFilterSkipped).toBeFalsy();
+    const mesh = { positions: result!.positions!, normals: result!.normals!, triCount: result!.triCount! };
+    expect(analyzeTopology(mesh)).toMatchObject({ boundaryEdges: 0, nonManifoldEdges: 0 });
+    // Marching cubes only makes points on grid edges, where two coordinates are on the grid.
+    const { min, max } = sampleShapeBounds('sphere', 25, settings.cellSize * 0.5);
+    let offGrid = 0;
+    for (let o = 0; o < mesh.positions.length; o += 3) {
+      const onGrid = [0, 1, 2].filter((axis) => {
+        const steps = ((mesh.positions[o + axis] - min[axis]) / (max[axis] - min[axis])) * 64;
+        return Math.abs(steps - Math.round(steps)) < 1e-3;
+      });
+      if (onGrid.length < 2) offGrid++;
+    }
+    if (sharp) expect(offGrid).toBeGreaterThan(1000);
+    else expect(offGrid).toBe(0);
+  });
+
   it('continues in TypeScript when a tile worker fails', async () => {
     class Trapped extends InlineKernelWorker {
       override postMessage(message: Parameters<InlineKernelWorker['postMessage']>[0]) {

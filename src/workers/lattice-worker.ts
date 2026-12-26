@@ -23,6 +23,7 @@ import {
 } from '../geometry/sample-shapes';
 import { MeshBVH } from '../geometry/bvh';
 import { isPerforatedBand, layoutPerforations, perforationGeometry } from '../geometry/perforation';
+import { sharpenPerforations } from '../geometry/sharp-perforations';
 import { closeExtractedBoundaryLoops } from '../geometry/mesh-repair';
 import {
   cutEscapeHolesInField,
@@ -808,7 +809,12 @@ self.onmessage = async (e: MessageEvent<WorkerMessage>) => {
 
       // Whole-grid extraction: grid vertex ids replace position hashing in the
       // weld (byte-identical output); they are consumed here, never posted.
-      const result = closeExtractedBoundaryLoops(rawResult).result;
+      const extracted = closeExtractedBoundaryLoops(rawResult).result;
+      // The opening rounds the field, so its result no longer has the band's own faces.
+      const opened = thinFilterActive && thinFilterSkipped === null;
+      const result = surfaceHexSdf && !opened
+        ? sharpenPerforations(extracted, objectSdf!, params, surfaceSamples, { bounds, cells })
+        : extracted;
 
       postMessage({ type: 'progress', progress: 0.95, message: 'Geometry ready' } as WorkerResponse);
 
