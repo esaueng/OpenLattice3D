@@ -98,10 +98,10 @@ function PartTitle() {
   const sphereRadius = useStore((s) => s.sphereRadius);
   const extents = modelExtents(meshInfo, sampleShape, sphereRadius);
   return (
-    <>
+    <div className="part-title">
       <h1 title={name}>{name || 'Untitled part'}</h1>
       {extents && <p>{formatDimensions(extents.size)}</p>}
-    </>
+    </div>
   );
 }
 

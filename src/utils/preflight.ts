@@ -4,7 +4,6 @@ import type { LatticeParams, MeshInfo } from '../types/project';
 import { isSheetType } from '../geometry/lattice';
 import {
   estimateGenerationMemoryBytes,
-  estimatedGenerationTriangles,
   expectedGenerationPath,
   fullFieldRequirement,
   gridForResolutionLevel,
@@ -15,6 +14,7 @@ import {
 import { MAX_MESH_TRIANGLES } from '../geometry/mesh-limits';
 import { estimateGenerationTimings, formatDuration } from '../workers/generation-estimate';
 import { effectiveCellSizes, type ModelExtents } from './model-summary';
+import { estimateRunTriangles } from './triangle-estimate';
 
 export interface PreflightWarning {
   /** 'block' means the run is very unlikely to produce a usable lattice. */
@@ -112,8 +112,7 @@ export function buildPreflight(
   const maxSpan = sampledSpanMm(params, extents);
   const voxelMm = maxSpan / grid;
   const timings = estimateGenerationTimings({ params, grid, voxelMm, meshTriangles: meshInfo?.triangleCount ?? null });
-  // Triangle count scales with the sampled surface, roughly grid².
-  const estimatedTriangles = estimatedGenerationTriangles(grid);
+  const estimatedTriangles = estimateRunTriangles(params, extents, grid);
   const path = expectedGenerationPath(params);
   const maxLevel = maxResolutionLevel(path);
   const estimatedMemoryMb = Math.round(estimateGenerationMemoryBytes(grid, path, estimatedTriangles) / 1e6);

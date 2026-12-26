@@ -214,10 +214,30 @@ a { color: inherit; }
 
 .logo-mark { flex: none; }
 
-.stage-head h1 {
+/* The part can fill the stage, so words standing on it bring their own paper. */
+.part-title {
+  --stage-muted: var(--muted);
   /* Ends before the cut direction, which is centred on the same line and 166px wide. */
   max-width: min(340px, 50% - 97px);
-  margin: 12px 0 1px;
+  width: fit-content;
+  margin: 8px 0 0 -6px;
+  padding: 7px 12px 8px;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: var(--shadow-small);
+  color: var(--ink);
+}
+
+.workspace:not(.is-empty) .brand { background: var(--paper); box-shadow: var(--shadow-small); color: var(--ink); }
+
+.workspace:not(.is-empty) .brand:is(:hover, [aria-expanded='true']) { background: var(--well); }
+
+.workspace:not(.is-empty) .brand-name > span { color: var(--accent); }
+
+.workspace:not(.is-empty) .brand > .icon { color: var(--muted); }
+
+.stage-head h1 {
+  margin-bottom: 1px;
   overflow: hidden;
   font-size: 20px;
   font-weight: 620;
@@ -366,6 +386,23 @@ a { color: inherit; }
   pointer-events: auto;
 }
 
+/* Beside the part, below 861px, they stand on the empty stage instead. */
+@media (min-width: 861px) {
+  .numbers {
+    --stage-ink: var(--ink);
+    --stage-muted: var(--muted);
+    --stage-warn: var(--warn);
+    bottom: 16px;
+    width: fit-content;
+    margin-inline: auto;
+    padding: 12px 20px;
+    border-radius: 12px;
+    background: var(--paper);
+    box-shadow: var(--shadow-small);
+    color: var(--ink);
+  }
+}
+
 /* ---------- The cut ---------- */
 
 .cut-handle {
@@ -472,7 +509,8 @@ a { color: inherit; }
 
 .panel { display: flex; flex-direction: column; height: 100%; border-left: 1px solid var(--line); background: var(--paper); }
 
-.panel-scroll { flex: 1; min-height: 0; padding: 20px 24px 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+/* Positioned, or the hidden text inside it is laid out against the page and lengthens that instead. */
+.panel-scroll { position: relative; flex: 1; min-height: 0; padding: 20px 24px 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 
 .panel-group { padding-bottom: 18px; scroll-margin-top: 20px; }
 
@@ -1013,13 +1051,13 @@ input[type='number'][aria-invalid='true'] { outline-color: var(--bad); }
 
 /* Nor for that: the views take a line of their own. */
 @media (min-width: 861px) and (max-width: 985px) {
-  .stage-head h1 { max-width: 340px; }
+  .part-title { max-width: 340px; }
 
-  .stage-side { top: 112px; }
+  .stage-side { top: 132px; }
 
-  .compare { top: 210px; }
+  .compare { top: 230px; }
 
-  .numbers { flex-wrap: wrap; justify-content: start; }
+  .numbers { flex-wrap: wrap; justify-content: start; margin-inline: 0; }
 }
 
 /* ---------- Small screens ---------- */
@@ -1035,7 +1073,9 @@ input[type='number'][aria-invalid='true'] { outline-color: var(--bad); }
 
   .stage-head { top: 10px; right: 16px; left: 16px; }
 
-  .stage-head h1 { max-width: none; margin-top: 6px; font-size: 19px; }
+  .part-title { max-width: 100%; margin-top: 4px; padding: 4px 10px 5px; }
+
+  .stage-head h1 { font-size: 19px; }
 
   .stage-side { position: static; justify-items: stretch; padding: 0 16px; transform: none; }
 

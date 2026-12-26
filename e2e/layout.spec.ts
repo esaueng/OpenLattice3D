@@ -24,6 +24,15 @@ test('no horizontal page scroll on any screen @mobile', async ({ page }) => {
   expect(overflow, 'screens with horizontal page scroll').toEqual([])
 })
 
+test('the panel scrolls, never the page', async ({ page }) => {
+  const overflow: string[] = []
+  await forEachScreen(page, async (screen) => {
+    const extra = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)
+    if (extra > 0) overflow.push(`${screen}: ${extra} px`)
+  })
+  expect(overflow, 'screens with vertical page scroll').toEqual([])
+})
+
 test('the part, its numbers and the next action fit a phone in that order @mobile', async ({ page }) => {
   await openWorkspace(page)
   await loadSampleSphere(page)
