@@ -59,7 +59,7 @@ function compareField(config: Float64Array, meshes: [number, number, number], fi
   ];
   const corner = min.map((low, axis) => (low + max[axis]) / 2 + 0.37 - (n / 2) * (across[0][axis] + across[1][axis] + across[2][axis]));
   const scene = kernel.createScene(config, ...meshes);
-  const inside = kernel.tileSigns(scene, new Float64Array([...corner, ...across.flat()]), place);
+  const { signs: inside } = kernel.sampleTile(scene, new Float64Array([...corner, ...across.flat()]), place);
   const { positions } = kernel.extractTile(scene, gridFrame(bounds, cells), place);
   kernel.freeScene(scene);
 
@@ -433,7 +433,7 @@ describe('kernel extraction', () => {
     const run = { ...request(DEFAULT_PARAMS, moved, 72), bounds };
     // Compared outside `expect`, which would print a mesh for minutes on failure.
     expect(await engine(1).generate(run, () => {}) === null).toBe(true);
-    expect(await engine(1).sampleSigns(run, () => {}) === null).toBe(true);
+    expect(await engine(1).sampleField(run, () => {}) === null).toBe(true);
   });
 
   it.each(LATTICES)('caps a tile of solid shell on the grid face for %s', (latticeType) => {
@@ -465,20 +465,40 @@ describe('kernel extraction', () => {
     expect(runs[2]!.normals).toEqual(runs[0]!.normals);
   });
 
-  it('samples signs that agree with the extracted field', async () => {
+  it.each([
+    ['a built-in shape', null],
+    ['an imported mesh', generateSphereMesh(20, 24)],
+  ])('samples the field of %s, exact wherever its surface crosses the grid', async (_name, mesh) => {
     const params = { ...DEFAULT_PARAMS, latticeType: 'gyroid' as const };
-    const run = request(params, null, 40);
-    const signs = (await engine(2).sampleSigns(run, () => {}))!;
-    const field = buildSampleShapeLattice('torus', RADIUS, params, run.generationSeed);
+    const n = 41; // Two tiles per axis, so crossings also lie on the face they share.
+    const run = request(params, mesh, n - 1);
+    const sampled = (await engine(2).sampleField(run, () => {}))!;
     const { min, max } = run.bounds;
-    expect(signs).toHaveLength(41 ** 3);
+    const field = mesh
+      ? buildCombinedSDF({
+        bvh: new MeshBVH(mesh.positions, mesh.normals, mesh.triCount), params, generationSeed: run.generationSeed, keepOutTris: new Set(), keepInTris: new Set(),
+      })
+      : buildSampleShapeLattice('torus', RADIUS, params, run.generationSeed);
+    expect(sampled).toHaveLength(n ** 3);
+    const steps = [1, n, n * n];
     let wrong = 0;
-    for (let at = 0; at < signs.length; at++) {
-      const [i, j, k] = [at % 41, Math.floor(at / 41) % 41, Math.floor(at / 41 ** 2)];
-      const value = field(...([i, j, k].map((index, axis) => min[axis] + (index * (max[axis] - min[axis])) / 40) as Vec3));
-      if (Math.abs(value) > 1e-3 && value < 0 !== signs[at] < 0) wrong++;
+    let beside = 0;
+    let worst = 0;
+    for (let at = 0; at < sampled.length; at++) {
+      const index = [at % n, Math.floor(at / n) % n, Math.floor(at / n ** 2)];
+      const value = field(...(index.map((i, axis) => min[axis] + (i * (max[axis] - min[axis])) / (n - 1)) as Vec3));
+      if (Math.abs(value) > 1e-3 && value < 0 !== sampled[at] < 0) wrong++;
+      const crosses = steps.some((step, axis) => (
+        (index[axis] > 0 && sampled[at - step] < 0 !== sampled[at] < 0)
+        || (index[axis] < n - 1 && sampled[at + step] < 0 !== sampled[at] < 0)
+      ));
+      if (!crosses) continue;
+      beside++;
+      worst = Math.max(worst, Math.abs(value - sampled[at]));
     }
     expect(wrong).toBe(0);
+    expect(beside).toBeGreaterThan(1000);
+    expect(worst).toBeLessThan(1e-3);
   });
 });
 

@@ -6,8 +6,9 @@ import { InlineKernelWorker } from '../backend/wasm-backend';
 import { compareBackendResults, formatParityReport } from '../backend/parity';
 import { analyzeTopology, signedVolume } from '../geometry/__tests__/helpers';
 import { generateCubeMesh } from '../geometry/mesh-analysis';
-import { sampleShapeBounds } from '../geometry/sample-shapes';
-import { DEFAULT_PARAMS, type LatticeParams } from '../types/project';
+import { sampleShapeBounds, sampleShapeObjectSdf } from '../geometry/sample-shapes';
+import { checkAnalyticOuterDeviation } from '../geometry/shape-deviation';
+import { DEFAULT_PARAMS, type LatticeParams, type SampleShape } from '../types/project';
 import type { WorkerIdleMessage, WorkerMessage, WorkerResponse } from './lattice-worker';
 
 type Reply = WorkerResponse | WorkerIdleMessage;
@@ -129,6 +130,29 @@ describe('generation worker with the kernel', () => {
     }
     if (sharp) expect(offGrid).toBeGreaterThan(1000);
     else expect(offGrid).toBe(0);
+  });
+
+  const triangleBand = params({
+    latticeType: 'triangle', variant: 'implicit_conformal', surfaceOnly: true, surfaceDepth: 5, cellSize: 10, strutDiameter: 3, thinSectionFilter: 2,
+  });
+  const solidGyroid = params({ latticeType: 'gyroid', shellThickness: 3, wallThickness: 3, cellSize: 12, thinSectionFilter: 2 });
+  it.each<[string, SampleShape, LatticeParams, boolean, WorkerResponse['backend']]>([
+    ['a triangle band on a torus', 'torus', triangleBand, true, 'cpu-single'],
+    ['a gyroid sphere', 'sphere', solidGyroid, true, 'wasm-tiled'],
+    ['a gyroid cube', 'cube', solidGyroid, true, 'wasm-tiled'],
+    ['a gyroid cube without the kernel', 'cube', solidGyroid, false, 'cpu-single'],
+  ])('removes thin features without leaving the original surface: %s', async (_name, sampleShape, settings, kernel, backend) => {
+    // Regression: the filter grew parts by up to one sample spacing, past the tolerance.
+    const { result, messages } = await (await startWorker(kernel)).generate({
+      params: settings, resolution: 80, generationSeed: 3, sampleShape, sphereRadius: 25,
+    });
+    expect(result?.triCount, messages.join('\n')).toBeGreaterThan(1000);
+    expect(result!.thinFilterSkipped).toBeFalsy();
+    expect(result!.backend).toBe(backend);
+    const mesh = { positions: result!.positions!, normals: result!.normals!, triCount: result!.triCount! };
+    expect(analyzeTopology(mesh)).toMatchObject({ boundaryEdges: 0, nonManifoldEdges: 0 });
+    const { maxDeviation } = checkAnalyticOuterDeviation(mesh, sampleShapeObjectSdf(sampleShape, 25), settings.toleranceMm);
+    expect(maxDeviation).toBeLessThan(0.05);
   });
 
   it.each([[[24, 24, 24]], [[80, 75, 25]]])('sharpens an imported box of %j mm without turning a triangle over', async (size) => {

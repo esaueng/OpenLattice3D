@@ -16,7 +16,7 @@ interface KernelExports {
   scene_new(config: number, length: number, mesh: number, keepIn: number, keepOut: number): number;
   scene_free(scene: number): void;
   tile_extract(scene: number, frame: number, place: number): number;
-  tile_signs(scene: number, frame: number, place: number): number;
+  tile_sample(scene: number, frame: number, place: number): number;
   tile_output(which: number): number;
 }
 
@@ -39,6 +39,16 @@ export interface KernelMesh {
   triCount: number;
 }
 
+/** Samples of one tile, 32 to a word along x and 32 words to a layer. */
+export interface KernelSamples {
+  /** Set inside the material. */
+  signs: Uint32Array;
+  /** Set at both ends of every grid edge that crosses the surface. */
+  beside: Uint32Array;
+  /** The field at each sample set in `beside`, in order. */
+  values: Float32Array;
+}
+
 /**
  * Compile the shipped kernel, or resolve to null where it cannot run: no
  * WebAssembly SIMD, or a content security policy that forbids it. Callers then
@@ -53,6 +63,17 @@ export async function compileKernel(): Promise<WebAssembly.Module | null> {
   } catch {
     return null;
   }
+}
+
+/** How many bits are set in `words`. */
+export function countBits(words: Uint32Array): number {
+  let count = 0;
+  for (let word of words) {
+    word -= (word >>> 1) & 0x55555555;
+    word = (word & 0x33333333) + ((word >>> 2) & 0x33333333);
+    count += Math.imul((word + (word >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
+  }
+  return count;
 }
 
 export class LatticeKernel {
@@ -144,11 +165,13 @@ export class LatticeKernel {
     };
   }
 
-  /** One bit per sample, set inside the material: 32 samples per word, 32 words per layer. */
-  tileSigns(scene: number, frame: Float64Array, place: KernelTilePlace): Uint32Array {
+  /** Which samples of one tile are solid, and the field next to its surface. */
+  sampleTile(scene: number, frame: Float64Array, place: KernelTilePlace): KernelSamples {
     this.setTile(frame, place);
-    const pointer = this.wasm.tile_signs(scene, this.frame, this.place) >>> 0;
-    return new Uint32Array(this.wasm.memory.buffer, pointer, KERNEL_TILE_SAMPLES ** 2).slice();
+    const pointer = this.wasm.tile_sample(scene, this.frame, this.place);
+    const words = (at: number) => new Uint32Array(this.wasm.memory.buffer, at >>> 0, KERNEL_TILE_SAMPLES ** 2).slice();
+    const beside = words(this.wasm.tile_output(3));
+    return { signs: words(pointer), beside, values: this.floats(this.wasm.tile_output(4), countBits(beside)) };
   }
 
   /** Edge defects and components, by the same rules as mesh-topology.ts. */

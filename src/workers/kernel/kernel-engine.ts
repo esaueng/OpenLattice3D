@@ -2,7 +2,7 @@
 // tile workers warm and remembers the last imported mesh between runs.
 import { compileKernel, LatticeKernel } from './kernel';
 import { subsetSoup } from './mesh-distance';
-import { KernelPool, mergeKernelSigns, mergeKernelTiles, type KernelWorkerLike } from './kernel-pool';
+import { KernelPool, mergeKernelSamples, mergeKernelTiles, type KernelWorkerLike } from './kernel-pool';
 import { encodeScene, gridFrame, kernelResolves, kernelSupports, type KernelObject } from './scene';
 import type { KernelRun, PackedMesh } from './tile-messages';
 import type { Vec3 } from '../../geometry/vec3';
@@ -131,10 +131,10 @@ export class KernelEngine {
     return tiles && mergeKernelTiles(tiles);
   }
 
-  /** The field's sign at every sample of the grid (-1 inside, +1 outside), or null. */
-  async sampleSigns(request: KernelRequest, onProgress: (completed: number, total: number) => void) {
-    const tiles = await this.start(request, 'signs', onProgress);
-    return tiles && mergeKernelSigns(tiles, request.gridCells);
+  /** The field over the grid, exact next to the surface (see `mergeKernelSamples`), or null. */
+  async sampleField(request: KernelRequest, onProgress: (completed: number, total: number) => void) {
+    const tiles = await this.start(request, 'samples', onProgress);
+    return tiles && mergeKernelSamples(tiles, request.gridCells);
   }
 
   /** False when the last failure broke the workers, rather than the request being refused. */

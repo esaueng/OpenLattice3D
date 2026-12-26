@@ -110,6 +110,12 @@ function squaredDistanceToSeeds(
 /**
  * Open the solid region of `field` with a ball of `radius` millimetres.
  *
+ * The result never reaches past the original surface. The regrown solid alone
+ * would: it is measured between samples, and the samples that mark the outside
+ * lie up to one spacing beyond the surface. `field` must therefore hold real
+ * values at both ends of every grid edge that crosses the surface; elsewhere
+ * only its sign matters, as long as the value is far from zero.
+ *
  * Resolution bound: the structuring element is realised on the sample grid, so
  * a radius smaller than the spacing between samples cannot be represented and
  * the call is a no-op. Callers should check `openingIsResolvable` and tell the
@@ -142,8 +148,8 @@ export function openField(
   // while anything too thin to hold the ball stays gone.
   const distToErodedSq = squaredDistanceToSeeds(eroded, cells, spacing);
   for (let i = 0; i < voxels; i++) {
-    // Signed distance to the opened solid, in millimetres.
-    field[i] = Math.sqrt(distToErodedSq[i]) - radius;
+    // Signed distance to the regrown solid, in millimetres, kept within the original.
+    field[i] = Math.max(field[i], Math.sqrt(distToErodedSq[i]) - radius);
   }
 }
 

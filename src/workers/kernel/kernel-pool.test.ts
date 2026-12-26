@@ -132,16 +132,23 @@ describe('KernelPool', () => {
   });
 
   it.each([
-    ['no samples', undefined],
-    ['too few words', new Uint32Array([7])],
-    ['too many words', new Uint32Array(KERNEL_TILE_SAMPLES ** 2 + 1)],
-    ['another array type', new Float32Array(KERNEL_TILE_SAMPLES ** 2)],
-  ])('fails a signs run on %s', async (_name, signs) => {
+    ['no samples', null],
+    ['no signs', { signs: undefined }],
+    ['too few words', { signs: new Uint32Array([7]) }],
+    ['too many words', { signs: new Uint32Array(KERNEL_TILE_SAMPLES ** 2 + 1) }],
+    ['another array type', { signs: new Float32Array(KERNEL_TILE_SAMPLES ** 2) }],
+    ['no places for its values', { beside: undefined }],
+    ['a value missing', { values: new Float32Array(1) }],
+    ['a value too many', { values: new Float32Array(3) }],
+    ['values of another type', { values: new Uint32Array(2) }],
+  ])('fails a samples run on %s', async (_name, wrong) => {
     const { pool, workers } = setup(1);
-    const done = pool.run({ ...run([2, 2, 2]), output: 'signs' }, ignore);
+    const done = pool.run({ ...run([2, 2, 2]), output: 'samples' }, ignore);
     const empty = new Float32Array(0);
+    const words = () => new Uint32Array(KERNEL_TILE_SAMPLES ** 2);
+    const samples = wrong && { signs: words(), beside: words().fill(0x80000001, 0, 1), values: new Float32Array(2), ...wrong };
     workers[0].onmessage?.({
-      data: { type: 'tile', runId: 1, tileId: 0, triCount: 0, positions: empty, normals: empty, vertexNormals: empty, signs },
+      data: { type: 'tile', runId: 1, tileId: 0, triCount: 0, positions: empty, normals: empty, vertexNormals: empty, samples },
     });
     await expect(done).rejects.toThrow('malformed response');
     expect(pool.usable).toBe(false);

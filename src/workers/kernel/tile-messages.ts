@@ -1,5 +1,6 @@
 import type { Vec3 } from '../../geometry/vec3';
 import type { FailureCause } from '../../utils/failure-cause';
+import type { KernelSamples } from './kernel';
 
 /** Packed triangles. `key` lets a worker keep a mesh between runs. */
 export interface PackedMesh {
@@ -7,8 +8,8 @@ export interface PackedMesh {
   bytes: Uint8Array;
 }
 
-/** What a run asks of each tile: its triangles, or only which samples are solid. */
-export type KernelTileOutput = 'mesh' | 'signs';
+/** What a run asks of each tile: its triangles, or the field it samples. */
+export type KernelTileOutput = 'mesh' | 'samples';
 
 export interface KernelRun {
   config: Float64Array;
@@ -36,8 +37,8 @@ export interface KernelTileResult {
   positions: Float32Array;
   normals: Float32Array;
   vertexNormals: Float32Array;
-  /** Present for `signs` runs, which leave the mesh empty. */
-  signs?: Uint32Array;
+  /** Present for `samples` runs, which leave the mesh empty. */
+  samples?: KernelSamples;
 }
 
 export type KernelTileResponse =

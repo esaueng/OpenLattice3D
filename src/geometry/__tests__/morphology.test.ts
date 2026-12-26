@@ -130,6 +130,23 @@ describe('morphological opening', () => {
     expect(field[index(12, 8, 8)]).toBeGreaterThanOrEqual(0);
   });
 
+  it('never reaches past the original surface', () => {
+    // Regression: the regrown solid stuck out by up to one sample spacing.
+    const sphere = (x: number, y: number, z: number) => Math.hypot(x, y, z) - 10;
+    const field = sampleField(sphere, 40);
+    const original = field.slice();
+    openField(field, [41, 41, 41], spacing.map((value) => value * 3) as Vec3, 1.5);
+    expect(field.every((value, i) => value >= original[i])).toBe(true);
+    const { positions } = marchingCubesFromField(field, BOUNDS, [40, 40, 40], 0);
+    let farthest = 0;
+    for (let i = 0; i < positions.length; i += 3) {
+      farthest = Math.max(farthest, sphere(positions[i], positions[i + 1], positions[i + 2]));
+    }
+    expect(positions.length).toBeGreaterThan(0);
+    // What marching cubes itself adds to a sphere this size.
+    expect(farthest).toBeLessThan(0.02);
+  });
+
   it('leaves a solid with no thin features essentially unchanged', () => {
     const sphere = (x: number, y: number, z: number) => Math.hypot(x, y, z) - 10;
     const field = sampleField(sphere, n);

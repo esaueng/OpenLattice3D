@@ -48,6 +48,10 @@ edges to count defects.
 - Distances to an imported mesh use a four-wide search tree with four triangles
   per SIMD step, and the same signs, tie-breaks and crack handling as `MeshBVH`.
   Where a mesh is too open for a reliable sign, every sample is exact.
+- To remove thin features, which works on the whole grid at once, the kernel
+  returns the field instead of triangles: every sample's sign, and exact values at
+  both ends of every edge the surface crosses. Those keep the result within the
+  original surface.
 - Triangles come out closed, so no repair pass runs afterwards (see "Marching
   cubes table").
 
@@ -140,7 +144,7 @@ Some parts that failed the manifold check for these reasons now pass it.
 ## Building it
 
 `npm run build:kernel` needs `rustup` with the version in
-`kernel/rust-toolchain.toml`. The binary (154 kB, 60 kB compressed) is
+`kernel/rust-toolchain.toml`. The binary (155 kB, 60 kB compressed) is
 committed, because the Cloudflare Workers Builds image has no Rust toolchain.
 The compiler is pinned and source paths are remapped, so rebuilding gives the
 same bytes; CI rebuilds it and fails on any difference.

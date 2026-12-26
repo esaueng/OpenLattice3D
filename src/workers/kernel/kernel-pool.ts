@@ -6,7 +6,7 @@ import { assertGenerationOutputBudget } from '../../geometry/generation-limits';
 import type { Vec3 } from '../../geometry/vec3';
 import type { MeshPart } from '../tile-types';
 import { DiagnosedError, parseFailureCause, workerFailure } from '../../utils/failure-cause';
-import { KERNEL_TILE_CELLS, KERNEL_TILE_SAMPLES } from './kernel';
+import { countBits, KERNEL_TILE_CELLS, KERNEL_TILE_SAMPLES, type KernelSamples } from './kernel';
 import type { KernelRun, KernelTileOutput, KernelTileRequest, KernelTileResponse, KernelTileResult } from './tile-messages';
 
 export interface KernelWorkerLike {
@@ -56,9 +56,16 @@ interface ActiveRun {
   reject: (error: Error) => void;
 }
 
+function isSamples(value: unknown): value is KernelSamples {
+  const samples = value as KernelSamples | undefined;
+  return [samples?.signs, samples?.beside].every((words) => words instanceof Uint32Array && words.length === KERNEL_TILE_SAMPLES ** 2)
+    && samples!.values instanceof Float32Array
+    && samples!.values.length === countBits(samples!.beside);
+}
+
 function isTileResult(value: unknown, output: KernelTileOutput): value is KernelTileResult {
   const result = value as KernelTileResult;
-  if (output === 'signs' && !(result.signs instanceof Uint32Array && result.signs.length === KERNEL_TILE_SAMPLES ** 2)) return false;
+  if (output === 'samples' && !isSamples(result.samples)) return false;
   return Number.isInteger(result.tileId)
     && Number.isInteger(result.triCount)
     && result.triCount >= 0
@@ -255,20 +262,39 @@ export function mergeKernelTiles(tiles: readonly KernelTileResult[]): MergedTile
   return { positions, normals, vertexNormals, triCount, parts: filled.map((tile) => ({ positions: tile.positions, normals: tile.normals })) };
 }
 
-/** Expand `signs` tiles into a field that is -1 inside and +1 outside, x fastest. */
-export function mergeKernelSigns(tiles: readonly KernelTileResult[], gridCells: Vec3): Float32Array {
+/** Stands for the distance to the surface, in mm, at a sample away from it. */
+const FAR = 1e6;
+
+/**
+ * Join `samples` tiles into one field, x fastest: exact at both ends of every
+ * grid edge that crosses the surface, and `FAR` inside or outside elsewhere.
+ */
+export function mergeKernelSamples(tiles: readonly KernelTileResult[], gridCells: Vec3): Float32Array {
   const [nx, ny, nz] = gridCells;
   const field = new Float32Array((nx + 1) * (ny + 1) * (nz + 1));
-  planKernelTiles(gridCells).forEach(({ origin: [ox, oy, oz], cells: [cx, cy, cz] }, tileId) => {
-    const signs = tiles[tileId].signs;
-    if (!signs) throw workerFailure('Kernel tile worker returned no samples');
-    for (let z = 0; z <= cz; z++) {
-      for (let y = 0; y <= cy; y++) {
-        const word = signs[z * (KERNEL_TILE_CELLS + 1) + y];
-        const row = ox + (nx + 1) * (oy + y + (ny + 1) * (oz + z));
-        for (let x = 0; x <= cx; x++) field[row + x] = (word >>> x) & 1 ? -1 : 1;
+  const plan = planKernelTiles(gridCells);
+  // Tiles share the samples of their common faces, and only one of them may
+  // see the crossing there, so exact values go in after every sign.
+  for (const exact of [false, true]) {
+    plan.forEach(({ origin: [ox, oy, oz], cells: [cx, cy, cz] }, tileId) => {
+      const samples = tiles[tileId].samples;
+      if (!samples) throw workerFailure('Kernel tile worker returned no samples');
+      let next = 0;
+      for (let z = 0; z <= cz; z++) {
+        for (let y = 0; y <= cy; y++) {
+          const at = z * KERNEL_TILE_SAMPLES + y;
+          const row = ox + (nx + 1) * (oy + y + (ny + 1) * (oz + z));
+          if (!exact) {
+            const word = samples.signs[at];
+            for (let x = 0; x <= cx; x++) field[row + x] = (word >>> x) & 1 ? -FAR : FAR;
+            continue;
+          }
+          for (let word = samples.beside[at]; word !== 0; word &= word - 1) {
+            field[row + 31 - Math.clz32(word & -word)] = samples.values[next++];
+          }
+        }
       }
-    }
-  });
+    });
+  }
   return field;
 }
