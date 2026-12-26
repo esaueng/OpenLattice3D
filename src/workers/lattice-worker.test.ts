@@ -6,8 +6,9 @@ import { InlineKernelWorker } from '../backend/wasm-backend';
 import { compareBackendResults, formatParityReport } from '../backend/parity';
 import { analyzeTopology, signedVolume } from '../geometry/__tests__/helpers';
 import { generateCubeMesh } from '../geometry/mesh-analysis';
-import { sampleShapeBounds } from '../geometry/sample-shapes';
-import { DEFAULT_PARAMS, type LatticeParams } from '../types/project';
+import { sampleShapeBounds, sampleShapeObjectSdf } from '../geometry/sample-shapes';
+import { checkAnalyticOuterDeviation } from '../geometry/shape-deviation';
+import { DEFAULT_PARAMS, type LatticeParams, type SampleShape } from '../types/project';
 import type { WorkerIdleMessage, WorkerMessage, WorkerResponse } from './lattice-worker';
 
 type Reply = WorkerResponse | WorkerIdleMessage;
@@ -64,13 +65,17 @@ afterEach(() => {
 const params = (change: Partial<LatticeParams>): LatticeParams => ({ ...DEFAULT_PARAMS, ...change });
 
 describe('generation worker with the kernel', () => {
-  it.each([
-    ['shell and core', params({})],
-    ['escape holes', params({ escapeHoles: true, escapeHoleCount: 3 })],
-    ['a resolvable thin-section filter', params({ thinSectionFilter: 3, wallThickness: 4, escapeHoles: true })],
-    ['a filter finer than the grid', params({ thinSectionFilter: 0.4 })],
-  ])('agrees with the TypeScript path within the parity gate: %s', async (_name, settings) => {
-    const message = { params: settings, resolution: 48, generationSeed: 3, sampleShape: 'cube' as const, sphereRadius: 25 };
+  it.each<[string, LatticeParams, SampleShape, number]>([
+    ['shell and core', params({}), 'cube', 48],
+    ['escape holes', params({ escapeHoles: true, escapeHoleCount: 3 }), 'cube', 48],
+    ['a resolvable thin-section filter', params({ thinSectionFilter: 3, wallThickness: 4, escapeHoles: true }), 'cube', 48],
+    ['a filter finer than the grid', params({ thinSectionFilter: 0.4 }), 'cube', 48],
+    // Regressions: cuts through solid material, crossings on a sample, and flat faces on a layer of samples.
+    ['a filter that opens up walls', params({ thinSectionFilter: 4.5, wallThickness: 2, shellThickness: 4 }), 'cube', 48],
+    ['a filter on a surface through samples', params({ thinSectionFilter: 4.5, wallThickness: 2, shellThickness: 4 }), 'torus', 52],
+    ['a filter on faces along the grid', params({ thinSectionFilter: 2.5, wallThickness: 3, shellThickness: 2 }), 'cylinder', 48],
+  ])('agrees with the TypeScript path within the parity gate: %s', async (_name, settings, sampleShape, resolution) => {
+    const message = { params: settings, resolution, generationSeed: 3, sampleShape, sphereRadius: 25 };
     const fast = await (await startWorker(true)).generate(message);
     const slow = await (await startWorker(false)).generate(message);
     expect(fast.result?.backend, fast.messages.join('\n')).toBe('wasm-tiled');
@@ -81,8 +86,8 @@ describe('generation worker with the kernel', () => {
     const mesh = ({ positions, normals, triCount }: WorkerResponse) => ({ positions: positions!, normals: normals!, triCount: triCount! });
     const report = compareBackendResults(
       {
-        name: 'worker', description: '', shape: 'cube', sphereRadius: 25, params: settings, generationSeed: 3,
-        bounds: sampleShapeBounds('cube', 25, settings.cellSize * 0.5), resolution: 48,
+        name: 'worker', description: '', shape: sampleShape, sphereRadius: 25, params: settings, generationSeed: 3,
+        bounds: sampleShapeBounds(sampleShape, 25, settings.cellSize * 0.5), resolution,
       },
       mesh(slow.result!), mesh(fast.result!), 'cpu-single', 'wasm-tiled',
     );
@@ -129,6 +134,29 @@ describe('generation worker with the kernel', () => {
     }
     if (sharp) expect(offGrid).toBeGreaterThan(1000);
     else expect(offGrid).toBe(0);
+  });
+
+  const triangleBand = params({
+    latticeType: 'triangle', variant: 'implicit_conformal', surfaceOnly: true, surfaceDepth: 5, cellSize: 10, strutDiameter: 3, thinSectionFilter: 2,
+  });
+  const solidGyroid = params({ latticeType: 'gyroid', shellThickness: 3, wallThickness: 3, cellSize: 12, thinSectionFilter: 2 });
+  it.each<[string, SampleShape, LatticeParams, boolean, WorkerResponse['backend']]>([
+    ['a triangle band on a torus', 'torus', triangleBand, true, 'cpu-single'],
+    ['a gyroid sphere', 'sphere', solidGyroid, true, 'wasm-tiled'],
+    ['a gyroid cube', 'cube', solidGyroid, true, 'wasm-tiled'],
+    ['a gyroid cube without the kernel', 'cube', solidGyroid, false, 'cpu-single'],
+  ])('removes thin features without leaving the original surface: %s', async (_name, sampleShape, settings, kernel, backend) => {
+    // Regression: the filter grew parts by up to one sample spacing, past the tolerance.
+    const { result, messages } = await (await startWorker(kernel)).generate({
+      params: settings, resolution: 80, generationSeed: 3, sampleShape, sphereRadius: 25,
+    });
+    expect(result?.triCount, messages.join('\n')).toBeGreaterThan(1000);
+    expect(result!.thinFilterSkipped).toBeFalsy();
+    expect(result!.backend).toBe(backend);
+    const mesh = { positions: result!.positions!, normals: result!.normals!, triCount: result!.triCount! };
+    expect(analyzeTopology(mesh)).toMatchObject({ boundaryEdges: 0, nonManifoldEdges: 0 });
+    const { maxDeviation } = checkAnalyticOuterDeviation(mesh, sampleShapeObjectSdf(sampleShape, 25), settings.toleranceMm);
+    expect(maxDeviation).toBeLessThan(0.05);
   });
 
   it.each([[[24, 24, 24]], [[80, 75, 25]]])('sharpens an imported box of %j mm without turning a triangle over', async (size) => {

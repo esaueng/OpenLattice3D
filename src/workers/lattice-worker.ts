@@ -268,7 +268,7 @@ async function generateWithKernel(
   try {
     let response: WorkerResponse;
     if (openingRuns) {
-      const field = await kernelEngine.sampleSigns(request, onProgress);
+      const field = await kernelEngine.sampleField(request, onProgress);
       if (!field) return false;
       if (cancelled) throw new Error('Cancelled');
       postMessage({ type: 'progress', progress: 0.9, message: `Removing features under ${params.thinSectionFilter}mm` } as WorkerResponse);

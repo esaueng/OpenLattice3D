@@ -96,18 +96,22 @@ pub unsafe extern "C" fn tile_extract(scene: *const Scene, frame_ptr: *const f64
     state().tile.extract(&*scene, &tile_place(frame_ptr, place))
 }
 /// Which samples of a tile are inside: one u32 per row, 32 rows per layer.
+/// Outputs 3 and 4 then hold the samples next to the surface and their values.
 #[no_mangle]
-pub unsafe extern "C" fn tile_signs(scene: *const Scene, frame_ptr: *const f64, place: *const i32) -> *const u32 {
-    state().tile.signs(&*scene, &tile_place(frame_ptr, place)).as_ptr()
+pub unsafe extern "C" fn tile_sample(scene: *const Scene, frame_ptr: *const f64, place: *const i32) -> *const u32 {
+    state().tile.sample(&*scene, &tile_place(frame_ptr, place)).as_ptr()
 }
-/// 0 positions, 1 normals, 2 normals repeated per corner of the last tile.
+/// 0 positions, 1 normals, 2 normals repeated per corner of the last extracted
+/// tile; 3 which samples of the last sampled tile lie next to the surface, 4 their values.
 #[no_mangle]
 pub extern "C" fn tile_output(which: u32) -> *const u8 {
     let t = &state().tile;
     match which {
         0 => t.soup.as_ptr() as *const u8,
         1 => t.normals.as_ptr() as *const u8,
-        _ => t.shading.as_ptr() as *const u8,
+        2 => t.shading.as_ptr() as *const u8,
+        3 => t.beside.as_ptr() as *const u8,
+        _ => t.values.as_ptr() as *const u8,
     }
 }
 /// Distance from a point to a packed mesh; negative inside when `signed` is set.

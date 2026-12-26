@@ -70,12 +70,12 @@ export class KernelTileRunner {
     const { kernel, run } = this;
     if (!kernel || run?.id !== runId) throw new Error('Kernel tile worker received a tile outside its run');
     const place = { grid: run.gridCells, origin, cells };
-    if (run.output === 'signs') {
-      const signs = kernel.tileSigns(this.scene, run.frame, place);
+    if (run.output === 'samples') {
+      const samples = kernel.sampleTile(this.scene, run.frame, place);
       const empty = new Float32Array(0);
       this.post(
-        { type: 'tile', runId, tileId, triCount: 0, positions: empty, normals: empty, vertexNormals: empty, signs },
-        [signs.buffer as ArrayBuffer],
+        { type: 'tile', runId, tileId, triCount: 0, positions: empty, normals: empty, vertexNormals: empty, samples },
+        [samples.signs.buffer as ArrayBuffer, samples.beside.buffer as ArrayBuffer, samples.values.buffer as ArrayBuffer],
       );
       return;
     }

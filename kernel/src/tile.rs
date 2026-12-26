@@ -32,6 +32,10 @@ pub struct Tile {
     pub normals: Vec<f32>,
     /// Face normals repeated for each corner, as the viewer draws them.
     pub shading: Vec<f32>,
+    /// Set by `sample`: the samples next to the surface, one bit each, and
+    /// their exact values in the order of the bits.
+    pub beside: Vec<u32>,
+    pub values: Vec<f32>,
     /// Last nearest triangle in each mesh.
     near: [u32; 3],
 }
@@ -82,6 +86,8 @@ impl Tile {
             soup: Vec::new(),
             normals: Vec::new(),
             shading: Vec::new(),
+            beside: vec![0; ROWS],
+            values: Vec::new(),
             near: [0; 3],
         }
     }
@@ -99,16 +105,28 @@ impl Tile {
             return 0;
         }
         self.settle(&w);
+        self.seal(p);
         self.cross(&w);
         self.polygonise(p, step);
         self.triangles.len() / 3
     }
 
-    /// Only which samples are inside, one word per row; for filters that work on the sampled solid.
-    pub fn signs(&mut self, s: &Scene, p: &Place) -> &[u32] {
+    /// Which samples are inside, one word per row, for filters that work on the
+    /// sampled solid. `beside` and `values` say where its surface runs. The
+    /// grid's faces are not sealed.
+    pub fn sample(&mut self, s: &Scene, p: &Place) -> &[u32] {
         let w = Work::new(s, p, snap_for([len(p.frame.u), len(p.frame.v), len(p.frame.w)]));
         self.classify(&w);
         self.settle(&w);
+        self.cross(&w);
+        self.values.clear();
+        for row in 0..ROWS {
+            let mut rest = self.beside[row];
+            while rest != 0 {
+                self.values.push(self.value[row * N + rest.trailing_zeros() as usize]);
+                rest &= rest - 1;
+            }
+        }
         &self.inside
     }
 
@@ -351,9 +369,8 @@ impl Tile {
         }
     }
 
-    /// Seal the grid's faces, find the crossing edges and evaluate their ends.
-    fn cross(&mut self, w: &Work) {
-        let p = w.p;
+    /// Put every sample on the grid's outer faces outside.
+    fn seal(&mut self, p: &Place) {
         let [ni, nj, nl] = p.count;
         let all = !0u32 >> (N - ni);
         let mut ends = 0u32;
@@ -377,7 +394,13 @@ impl Tile {
                 }
             }
         }
-        let wide = all >> 1;
+    }
+
+    /// Find the edges that cross the surface and evaluate their ends.
+    fn cross(&mut self, w: &Work) {
+        let [ni, nj, nl] = w.p.count;
+        let wide = !0u32 >> (N - ni) >> 1;
+        self.beside.fill(0);
         for l in 0..nl {
             for j in 0..nj {
                 let row = l * N + j;
@@ -398,6 +421,7 @@ impl Tile {
                 if l > 0 {
                     ends |= self.edges[2][row - N];
                 }
+                self.beside[row] = ends;
                 let missing = ends & !self.exact[row];
                 if missing != 0 {
                     self.measure(w, j, l, missing, false);
