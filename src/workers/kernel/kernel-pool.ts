@@ -71,10 +71,9 @@ function isSamples(value: unknown, [cx, cy, cz]: Vec3): value is KernelSamples {
 
 function isTileResult(value: unknown, { output, tiles }: ActiveRun): value is KernelTileResult {
   const result = value as KernelTileResult;
-  if (!(result.tileId in tiles)) return false;
+  if (!Number.isInteger(result.tileId) || !(result.tileId in tiles)) return false;
   if (output === 'samples' && !isSamples(result.samples, tiles[result.tileId].cells)) return false;
-  return Number.isInteger(result.tileId)
-    && Number.isInteger(result.triCount)
+  return Number.isInteger(result.triCount)
     && result.triCount >= 0
     && result.positions instanceof Float32Array
     && result.normals instanceof Float32Array

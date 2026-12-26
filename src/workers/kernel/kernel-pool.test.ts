@@ -160,6 +160,15 @@ describe('KernelPool', () => {
     expect(pool.usable).toBe(false);
   });
 
+  it('fails a samples run on a tile that is not a number', async () => {
+    const { pool, workers } = setup(1);
+    const done = pool.run({ ...run([2, 2, 2]), output: 'samples' }, ignore);
+    // Regression: arrays have this one, so it was looked up as a tile.
+    workers[0].onmessage?.({ data: { type: 'tile', runId: 1, tileId: 'length' } });
+    await expect(done).rejects.toThrow('malformed response');
+    expect(pool.usable).toBe(false);
+  });
+
   it('is broken by a trapped or crashed worker', async () => {
     const trapped = setup(1);
     const first = trapped.pool.run(run([10, 10, 10]), ignore);
