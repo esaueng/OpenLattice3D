@@ -3,13 +3,14 @@
 // voxel and unevenly along its length. The faces of a perforated band are
 // known, though: the object's surface, the floor of the band, and the flat
 // sides of every hole. This puts the edges between them back into the mesh.
-import { assertGenerationOutputBudget } from './generation-limits';
 import { indexPerforations, type SurfaceHexSample } from './lattice';
 import type { MarchingCubesResult } from './marching-cubes';
+import { MAX_MESH_TRIANGLES } from './mesh-limits';
 import { weldVertices } from './mesh-repair';
+import { areaVector, cornersOf, inspect, pointAt, unfold, type Surface } from './patched-surface';
 import { perforationGeometry } from './perforation';
 import type { LatticeParams } from '../types/project';
-import type { Vec3 } from './vec3';
+import { cross, dot, type Vec3 } from './vec3';
 
 type ObjectSdf = (x: number, y: number, z: number) => number;
 
@@ -31,14 +32,10 @@ const ON_SURFACE = 0.02;
 const ON_PLANE = 1e-3;
 /** How far outside its own cell or wall a corner or crossing may be found. */
 const SLACK = 1e-3;
-/** Times cells whose edges do not pair up are put back before giving up. */
-const REPAIR_ROUNDS = 6;
-/** Rounds that also unfold; the last ones do without, in case that is what keeps edges from pairing up. */
-const UNFOLDING_ROUNDS = 4;
-/** Times every folded triangle is visited. */
-const UNFOLDING_PASSES = 6;
-/** A triangle turned from its face by more than 60 degrees counts as folded. */
-const FOLDED_COSINE = 0.5;
+/** Times the places that came out wrong around one rim are stepped back, before all of it is. */
+const REPAIR_ROUNDS = 10;
+/** Rounds after which a stubborn place goes back all the way, together with the patches beside it. */
+const PATIENT_ROUNDS = 3;
 const NEWTON_STEPS = 6;
 const BISECTIONS = 24;
 /** Below this the faces nearly coincide, and their common point is not determined. */
@@ -72,15 +69,18 @@ function bandFaces(objectSdf: ObjectSdf, params: LatticeParams, samples: readonl
     let face = OBJECT;
     let value = distance;
     if (-(distance + bandDepth) > value) { face = FLOOR; value = -(distance + bandDepth); }
-    let nearest = Infinity;
+    // Only a hole that reaches past the other two faces bounds the material here.
+    let nearest = -value;
     let nearestFace = -1;
     let owner = null as ReturnType<typeof near>[number] | null;
     for (const hole of near(x, y, z)) {
       const dx = x - hole.pos[0], dy = y - hole.pos[1], dz = z - hole.pos[2];
       const along = dx * hole.normal[0] + dy * hole.normal[1] + dz * hole.normal[2];
+      let outside = Math.abs(along) - halfDepth;
+      if (outside >= nearest) continue;
       const u = dx * hole.tangent[0] + dy * hole.tangent[1] + dz * hole.tangent[2];
       const v = dx * hole.bitangent[0] + dy * hole.bitangent[1] + dz * hole.bitangent[2];
-      let outside = Math.abs(along) - halfDepth;
+      if ((Math.sqrt(u * u + v * v) - hole.circumRadius) * apothem >= nearest) continue;
       let part = along < 0 ? sides : sides + 1;
       for (let side = 0; side < sides; side++) {
         const d = u * sideNormals[side][0] + v * sideNormals[side][1] - hole.circumRadius * apothem;
@@ -92,11 +92,11 @@ function bandFaces(objectSdf: ObjectSdf, params: LatticeParams, samples: readonl
         owner = hole;
       }
     }
-    if (owner && -nearest > value) {
+    if (owner) {
       face = nearestFace;
       value = -nearest;
     }
-    if (owner && face === nearestFace && !planes.has(face)) {
+    if (owner && !planes.has(face)) {
       const part = (face - FIRST_HOLE_FACE) % facesPerHole;
       const { pos, tangent, bitangent, normal, circumRadius } = owner;
       let outward: Vec3;
@@ -135,14 +135,7 @@ function bandFaces(objectSdf: ObjectSdf, params: LatticeParams, samples: readonl
   return { at, value, gradient };
 }
 
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const distance = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-/** Normal of a triangle, twice its area long. */
-const areaVector = (a: Vec3, b: Vec3, c: Vec3): Vec3 => cross(
-  [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
-  [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
-);
 
 /** Something a point can lie on: a face of the band or a wall of a grid cell. */
 interface Constraint {
@@ -186,11 +179,22 @@ interface Run {
   ids: number[];
 }
 
+/** How a patch is built. A place that comes out wrong goes one step back. */
+const SHARP = 0;
+/** Divided between its faces, but along straight lines between the points of the grid. */
+const PLAIN = 1;
+/** The triangles marching cubes made. */
+const ORIGINAL = 2;
+
 /** One connected piece of the mesh within a grid cell. */
 interface Patch {
+  /** Its triangles in the mesh. */
+  original: readonly number[];
   outline: readonly number[];
   runs: readonly Run[];
+  /** Where three faces meet. */
   corner: Vec3 | null;
+  detail: typeof SHARP | typeof PLAIN | typeof ORIGINAL;
 }
 
 export interface SamplingGrid {
@@ -210,6 +214,9 @@ export interface SamplingGrid {
  * along the edge, or around the corner where three faces meet, into pieces that
  * each lie on one face. Cells within a single face keep their triangles.
  *
+ * Every rebuilt place is checked. Where edges of the part are closer together
+ * than the grid resolves, the original triangles stay.
+ *
  * `mesh` must come straight from marching cubes over `grid`, of the field
  * `buildSurfaceHexLattice` makes from the same arguments. The object's own
  * edges, such as a cube's, are not restored. Deterministic.
@@ -228,23 +235,26 @@ export function sharpenPerforations(
   const faces = bandFaces(objectSdf, params, samples, voxel);
   const { ids, firstCorner, vertexCount } = weldVertices(mesh.positions, mesh.triCount);
 
-  const points: Vec3[] = new Array(vertexCount);
+  const points: number[] = [];
   const labels = new Int32Array(vertexCount);
   /** The grid planes each vertex lies on, per axis, or -1. New vertices are appended. */
-  const planes: number[] = new Array(vertexCount * 3);
+  const planes: number[] = [];
   for (let id = 0; id < vertexCount; id++) {
-    const o = firstCorner[id] * 3;
-    const point: Vec3 = [mesh.positions[o], mesh.positions[o + 1], mesh.positions[o + 2]];
+    const point = originalPoint(id);
     for (let axis = 0; axis < 3; axis++) {
       const steps = (point[axis] - origin[axis]) / spacing[axis];
       const plane = Math.round(steps);
-      planes[id * 3 + axis] = Math.abs(steps - plane) < ON_PLANE ? plane : -1;
+      planes.push(Math.abs(steps - plane) < ON_PLANE ? plane : -1);
     }
     const { face, value } = faces.at(point);
     labels[id] = Math.abs(value) > voxel * VERTEX_TOLERANCE
       ? moveOntoSurface(faces, point, origin, spacing)
       : face;
-    points[id] = point;
+    points.push(point[0], point[1], point[2]);
+  }
+  function originalPoint(id: number): Vec3 {
+    const o = firstCorner[id] * 3;
+    return [mesh.positions[o], mesh.positions[o + 1], mesh.positions[o + 2]];
   }
 
   const wallBetween = (u: number, v: number): number => {
@@ -252,11 +262,6 @@ export function sharpenPerforations(
       if (planes[u * 3 + axis] >= 0 && planes[u * 3 + axis] === planes[v * 3 + axis]) return axis;
     }
     return -1;
-  };
-  const addPoint = (point: Vec3): number => {
-    points.push(point);
-    planes.push(-1, -1, -1);
-    return points.length - 1;
   };
   const onFace = (face: number): Constraint => ({
     value: (p) => faces.value(face, p),
@@ -275,7 +280,7 @@ export function sharpenPerforations(
     const key = low * vertexCount + high;
     let crossing = crossings.get(key);
     if (!crossing) {
-      const plain = betweenFaces(faces, points[low], points[high], labels[low], labels[high]);
+      const plain = betweenFaces(faces, pointAt(points, low), pointAt(points, high), labels[low], labels[high]);
       const axis = wallBetween(low, high);
       let exact: Vec3 | null = null;
       if (axis >= 0) {
@@ -298,7 +303,9 @@ export function sharpenPerforations(
         };
         exact = commonPoint(faces, [onFace(labels[low]), onFace(labels[high]), across], plain, voxel);
       }
-      const id = addPoint(exact ?? plain);
+      const id = points.length / 3;
+      points.push(...(exact ?? plain));
+      planes.push(-1, -1, -1);
       if (axis >= 0) planes[id * 3 + axis] = planes[low * 3 + axis];
       crossing = { id, low, high, plain, exact };
       crossings.set(key, crossing);
@@ -311,8 +318,8 @@ export function sharpenPerforations(
   const cellOf = (triangle: number): number => {
     let cell = 0;
     for (let axis = 2; axis >= 0; axis--) {
-      const [a, b, c] = [0, 1, 2].map((corner) => planes[ids[triangle * 3 + corner] * 3 + axis]);
-      if (a >= 0 && a === b && b === c) return -1 - triangle;
+      const a = planes[ids[triangle * 3] * 3 + axis];
+      if (a >= 0 && a === planes[ids[triangle * 3 + 1] * 3 + axis] && a === planes[ids[triangle * 3 + 2] * 3 + axis]) return -1 - triangle;
       const o = triangle * 9 + axis;
       const middle = (mesh.positions[o] + mesh.positions[o + 3] + mesh.positions[o + 6]) / 3;
       cell = cell * grid.cells[axis] + Math.floor((middle - origin[axis]) / spacing[axis]);
@@ -324,16 +331,13 @@ export function sharpenPerforations(
     const a = labels[ids[triangle * 3]], b = labels[ids[triangle * 3 + 1]], c = labels[ids[triangle * 3 + 2]];
     if (a !== b || b !== c) crossed.set(cellOf(triangle), []);
   }
-  const kept: number[] = [];
-  const keptFaces: number[] = [];
+  if (crossed.size === 0) return mesh;
+  const replaced = new Uint8Array(mesh.triCount);
   for (let triangle = 0; triangle < mesh.triCount; triangle++) {
-    const patch = crossed.get(cellOf(triangle));
-    if (patch) {
-      patch.push(triangle);
-      continue;
-    }
-    kept.push(ids[triangle * 3], ids[triangle * 3 + 1], ids[triangle * 3 + 2]);
-    keptFaces.push(labels[ids[triangle * 3]]);
+    const inside = crossed.get(cellOf(triangle));
+    if (!inside) continue;
+    inside.push(triangle);
+    replaced[triangle] = 1;
   }
 
   const patches: Patch[] = [];
@@ -344,11 +348,12 @@ export function sharpenPerforations(
       const stride = axis === 0 ? 1 : axis === 1 ? grid.cells[0] : grid.cells[0] * grid.cells[1];
       return Math.floor(cell / stride) % grid.cells[axis];
     }) as Vec3;
-    for (const outline of outlines(inside, ids)) {
-      const runs = runsOf(outline, labels, crossingAt);
-      const patch: Patch = { outline, runs, corner: null };
+    for (const original of connected(inside, ids)) {
+      const loops = outlines(original, ids);
+      const runs = loops.flatMap((loop) => runsOf(loop, labels, crossingAt));
+      const patch: Patch = { original, outline: loops[0], runs, corner: null, detail: loops.length === 1 ? SHARP : ORIGINAL };
       patches.push(patch);
-      if (cell >= 0) claimCorner(patch, low);
+      if (cell >= 0 && loops.length === 1) claimCorner(patch, low);
     }
   }
   for (const claims of corners.values()) {
@@ -363,7 +368,7 @@ export function sharpenPerforations(
   function claimCorner(patch: Patch, low: Vec3): void {
     const { runs } = patch;
     if (runs.length < 3) return;
-    const middle = meanOf(runs.map((run) => points[run.from.id]));
+    const middle = meanOf(runs.map((run) => pointAt(points, run.from.id)));
     let best: { key: string; point: Vec3; outside: number } | null = null;
     const tried = new Set<string>();
     for (let i = 0; i < runs.length; i++) {
@@ -389,31 +394,159 @@ export function sharpenPerforations(
     else if (outside < claims[same].outside) claims[same] = { patch, point, outside };
   }
 
-  // Build, and put back the marching-cubes outline of any patch whose edges do
-  // not pair up with its neighbours'. That is rare: it takes edges of the part
-  // closer together than the grid resolves.
-  const plain = new Set<Crossing>();
-  const plainPatches = new Set<Patch>();
-  const vertexPoints = points.slice();
-  for (let round = 0; round < REPAIR_ROUNDS; round++) {
-    const built = buildPatches(patches, [...crossings.values()], vertexPoints, plain, plainPatches, { faces, voxel, wallBetween, labels });
-    // Rebuilt triangles first, then the kept ones, which no patch owns.
-    const surface: Surface = {
-      points: built.points,
-      triangles: built.triangles.concat(kept),
-      faces: built.faces.concat(keptFaces),
-      owners: built.owners,
-      outward: built.outward,
-    };
-    if (round < UNFOLDING_ROUNDS) unfold(surface, faces, voxel);
-    const { mesh: sharp, broken } = toMesh(surface);
-    if (broken.size === 0) return sharp;
-    for (const index of broken) {
-      plainPatches.add(patches[index]);
-      for (const run of patches[index].runs) plain.add(run.from);
+  const patchesAt = new Map<number, Patch[]>();
+  for (const patch of patches) {
+    for (const id of new Set(patch.original.flatMap((triangle) => cornersOf(ids, triangle)))) {
+      const own = patchesAt.get(id);
+      if (own) own.push(patch);
+      else patchesAt.set(id, [patch]);
     }
   }
-  return mesh;
+  const onSurface = Float64Array.from(points);
+  const context: BuildContext = {
+    faces, voxel, labels, wallBetween, ids, originalPoint, surfacePoint: (id) => pointAt(onSurface, id), points, patchesAt,
+  };
+  const triangles: number[] = [];
+  for (const rim of separateRims(patches, patchesAt, mesh, ids, replaced)) {
+    for (const id of settleRim(rim, context, mesh)) triangles.push(id);
+  }
+  return assemble(points, triangles, mesh, ids, replaced);
+}
+
+/** Patches that hang together, usually those along the rims of one hole, with the kept triangles that touch them. */
+interface Rim {
+  patches: Patch[];
+  beside: number[];
+}
+
+/** Group the patches so that no triangle touches two groups. Marks the triangles beside them as replaced. */
+function separateRims(
+  patches: readonly Patch[],
+  patchesAt: ReadonlyMap<number, readonly Patch[]>,
+  mesh: MarchingCubesResult,
+  ids: Int32Array,
+  replaced: Uint8Array,
+): Rim[] {
+  const index = new Map(patches.map((patch, i) => [patch, i]));
+  const parent = patches.map((_, i) => i);
+  const rootOf = (i: number): number => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    return i;
+  };
+  // The lowest patch leads, so the order of the groups follows that of the patches.
+  const join = (a: number, b: number) => {
+    const [x, y] = [rootOf(a), rootOf(b)];
+    parent[Math.max(x, y)] = Math.min(x, y);
+  };
+  for (const together of patchesAt.values()) for (const patch of together) join(index.get(together[0])!, index.get(patch)!);
+  const touching: { triangle: number; patch: number }[] = [];
+  for (let triangle = 0; triangle < mesh.triCount; triangle++) {
+    if (replaced[triangle]) continue;
+    let touched = -1;
+    for (let i = 0; i < 3; i++) {
+      const own = patchesAt.get(ids[triangle * 3 + i]);
+      if (!own) continue;
+      const patch = index.get(own[0])!;
+      if (touched >= 0) join(touched, patch);
+      touched = patch;
+    }
+    if (touched < 0) continue;
+    touching.push({ triangle, patch: touched });
+    replaced[triangle] = 1;
+  }
+  const rims = new Map<number, Rim>();
+  patches.forEach((patch, i) => {
+    const root = rootOf(i);
+    const rim = rims.get(root);
+    if (rim) rim.patches.push(patch);
+    else rims.set(root, { patches: [patch], beside: [] });
+  });
+  for (const { triangle, patch } of touching) rims.get(rootOf(patch))!.beside.push(triangle);
+  return [...rims.values()];
+}
+
+/** Build the patches of a rim, stepping back wherever that goes wrong. Returns its triangles, three points each. */
+function settleRim(rim: Rim, context: BuildContext, mesh: MarchingCubesResult): number[] {
+  const { faces, voxel, labels, ids, points, patchesAt } = context;
+  const kept = {
+    triangles: rim.beside.flatMap((triangle) => cornersOf(ids, triangle)),
+    faces: rim.beside.map((triangle) => labels[ids[triangle * 3]]),
+    outward: rim.beside.map((triangle) => pointAt(mesh.normals, triangle)),
+  };
+  const crossings = [...new Set(rim.patches.flatMap((patch) => patch.runs.map((run) => run.from)))];
+  for (let round = 0; ; round++) {
+    const { surface, owners } = buildPatches(rim.patches, crossings, kept, context);
+    unfold(surface, (p) => faces.at(p).value, voxel);
+    const { open, inverted } = inspect(surface, voxel);
+    // The normals of the smallest kept triangles say little about their face; ask the face itself.
+    for (const triangle of inverted) {
+      if (triangle < owners.length) continue;
+      const index = triangle - owners.length;
+      const [a, b, c] = cornersOf(surface.triangles, triangle);
+      kept.outward[index] = faces.gradient(kept.faces[index], pointAt(points, a));
+      if (dot(kept.outward[index], areaVector(points, a, b, c)) > 0) inverted.delete(triangle);
+    }
+    let steppedBack = false;
+    const stepBack = (patch: Patch) => {
+      if (patch.detail === ORIGINAL) return;
+      patch.detail = patch.detail === SHARP && round < PATIENT_ROUNDS ? PLAIN : ORIGINAL;
+      steppedBack = true;
+    };
+    const besidePatch = (patch: Patch) => patch.original.flatMap((triangle) => cornersOf(ids, triangle).flatMap((id) => patchesAt.get(id)!));
+    // A kept triangle only turns over when a patch beside it moves one of its points.
+    const besideKept = (index: number) => cornersOf(ids, rim.beside[index]).flatMap((id) => patchesAt.get(id) ?? []);
+    const wrong = new Set([...inverted, ...open].flatMap((triangle) => owners[triangle] ?? besideKept(triangle - owners.length)));
+    if (wrong.size > 0 && round >= REPAIR_ROUNDS) rim.patches.forEach(stepBack);
+    for (const patch of wrong) {
+      // One that is already as it was has its trouble from beside it.
+      if (patch.detail === ORIGINAL || round >= PATIENT_ROUNDS) new Set(besidePatch(patch)).forEach(stepBack);
+      else stepBack(patch);
+    }
+    // What is left once nothing can step back was in the mesh before.
+    if (!steppedBack) return surface.triangles;
+  }
+}
+
+/** The rebuilt triangles together with the untouched rest of the mesh, or the mesh itself when that is too large. */
+function assemble(
+  points: readonly number[],
+  triangles: readonly number[],
+  mesh: MarchingCubesResult,
+  ids: Int32Array,
+  replaced: Uint8Array,
+): MarchingCubesResult {
+  let total = 0;
+  for (let o = 0; o < triangles.length; o += 3) if (triangles[o] !== triangles[o + 1]) total++;
+  for (let triangle = 0; triangle < mesh.triCount; triangle++) if (!replaced[triangle]) total++;
+  if (total > MAX_MESH_TRIANGLES) return mesh;
+  const positions = new Float32Array(total * 9);
+  const normals = new Float32Array(total * 3);
+  let triCount = 0;
+  const add = (a: number, b: number, c: number) => {
+    const o = triCount * 9;
+    for (let axis = 0; axis < 3; axis++) {
+      positions[o + axis] = points[a * 3 + axis];
+      positions[o + 3 + axis] = points[b * 3 + axis];
+      positions[o + 6 + axis] = points[c * 3 + axis];
+    }
+    const ux = positions[o + 3] - positions[o], uy = positions[o + 4] - positions[o + 1], uz = positions[o + 5] - positions[o + 2];
+    const vx = positions[o + 6] - positions[o], vy = positions[o + 7] - positions[o + 1], vz = positions[o + 8] - positions[o + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const length = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    if (length > 0) {
+      normals[triCount * 3] = nx / length;
+      normals[triCount * 3 + 1] = ny / length;
+      normals[triCount * 3 + 2] = nz / length;
+    }
+    triCount++;
+  };
+  for (let o = 0; o < triangles.length; o += 3) {
+    if (triangles[o] !== triangles[o + 1]) add(triangles[o], triangles[o + 1], triangles[o + 2]);
+  }
+  for (let triangle = 0; triangle < mesh.triCount; triangle++) {
+    if (!replaced[triangle]) add(ids[triangle * 3], ids[triangle * 3 + 1], ids[triangle * 3 + 2]);
+  }
+  return { positions, normals, triCount };
 }
 
 /** The parts of an outline that lie on one face each; empty when all of it does. */
@@ -430,70 +563,87 @@ function runsOf(outline: readonly number[], labels: Int32Array, crossingAt: (u: 
   return runs;
 }
 
-/** Triangles over shared points, those of the patches first. */
-interface Surface {
-  points: Vec3[];
-  triangles: number[];
-  /** The face of the part each triangle lies on. */
-  faces: number[];
-  /** Per rebuilt triangle, the patch it came from. */
-  owners: number[];
-  /** Per rebuilt triangle, the outward direction of its face there. */
-  outward: Vec3[];
-}
-
 interface BuildContext {
   faces: BandFaces;
   voxel: number;
   labels: Int32Array;
   /** An axis whose grid plane both vertices lie on, or -1. */
   wallBetween: (u: number, v: number) => number;
+  /** Vertices of the mesh per triangle corner, and where marching cubes put them. */
+  ids: Int32Array;
+  originalPoint: (id: number) => Vec3;
+  /** Where they lie on the exact surface. */
+  surfacePoint: (id: number) => Vec3;
+  /** Vertices on the surface, the crossings, and points added to patches, which are never reused. */
+  points: number[];
+  patchesAt: ReadonlyMap<number, readonly Patch[]>;
 }
 
-/** Triangles of all patches, each divided along the edges of the part that run through it. */
+/** Triangles of all patches, each divided along the edges of the part that run through it, then the kept ones beside them. */
 function buildPatches(
   patches: readonly Patch[],
   crossings: readonly Crossing[],
-  vertexPoints: readonly Vec3[],
-  plain: ReadonlySet<Crossing>,
-  plainPatches: ReadonlySet<Patch>,
-  { faces, voxel, labels, wallBetween }: BuildContext,
-): Surface {
-  const points = vertexPoints.slice();
+  kept: Pick<Surface, 'triangles' | 'faces' | 'outward'>,
+  { faces, voxel, labels, wallBetween, ids, originalPoint, surfacePoint, points, patchesAt }: BuildContext,
+): { surface: Surface; owners: Patch[] } {
   const triangles: number[] = [];
   const triangleFaces: number[] = [];
-  const owners: number[] = [];
-  const outwards: Vec3[] = [];
+  const outwards: (Vec3 | null)[] = [];
+  /** The patch of each triangle. */
+  const owners: Patch[] = [];
+  const put = (id: number, point: Vec3) => { for (let axis = 0; axis < 3; axis++) points[id * 3 + axis] = point[axis]; };
+
+  // Every round starts from the same points. Those of patches that stay as they were go back too.
+  const fixed = new Set<number>();
+  for (const patch of patches) {
+    for (const triangle of patch.original) {
+      for (const id of cornersOf(ids, triangle)) {
+        if (patch.detail === ORIGINAL) fixed.add(id);
+        else if (!fixed.has(id)) put(id, surfacePoint(id));
+      }
+    }
+  }
+  for (const id of fixed) put(id, originalPoint(id));
 
   // A crossing beside a mesh vertex is that vertex, moved there.
   const standsFor = new Map<number, number>();
   const moved = new Set<number>();
-  for (const crossing of crossings) {
-    const { id, low, high, exact } = crossing;
-    if (!exact || plain.has(crossing)) {
-      points[id] = crossing.plain;
+  for (const { id, low, high, plain, exact } of crossings) {
+    const sharing = patchesAt.get(low)!.filter((patch) => patchesAt.get(high)!.includes(patch));
+    const detail = Math.max(...sharing.map((patch) => patch.detail));
+    if (detail === ORIGINAL) {
+      standsFor.set(id, low);
       continue;
     }
-    const toLow = distance(exact, vertexPoints[low]), toHigh = distance(exact, vertexPoints[high]);
+    if (!exact || detail === PLAIN) {
+      put(id, plain);
+      continue;
+    }
+    put(id, exact);
+    const toLow = distance(exact, surfacePoint(low)), toHigh = distance(exact, surfacePoint(high));
     if (Math.min(toLow, toHigh) > voxel * SNAP) continue;
     const end = toLow <= toHigh ? low : high;
+    if (fixed.has(end)) continue;
     standsFor.set(id, end);
     if (moved.has(end)) continue;
     moved.add(end);
-    points[end] = exact;
+    put(end, exact);
   }
   const at = ({ id }: Crossing) => standsFor.get(id) ?? id;
 
-  const addPoint = (point: Vec3): number => points.push(point) - 1;
+  const addPoint = (point: Vec3): number => {
+    points.push(point[0], point[1], point[2]);
+    return points.length / 3 - 1;
+  };
 
   /**
    * Fill a polygon that lies on one face. A diagonal within a wall is avoided:
    * the next cell may have the same one, and four triangles would share it.
    */
-  const fill = (polygon: readonly number[], face: number, owner: number) => {
+  const fill = (polygon: readonly number[], face: number, owner: Patch) => {
     const sides = polygon.length;
     if (sides < 3) return;
-    const outward = faces.gradient(face, points[polygon[0]]);
+    const outward = faces.gradient(face, pointAt(points, polygon[0]));
     const emit = (a: number, b: number, c: number) => {
       triangles.push(a, b, c);
       triangleFaces.push(face);
@@ -508,165 +658,64 @@ function buildPatches(
       for (let i = 1; i + 1 < sides; i++) {
         const b = polygon[(start + i) % sides], c = polygon[(start + i + 1) % sides];
         if (i > 1 && wallBetween(a, b) >= 0) { score = -Infinity; break; }
-        score = Math.min(score, dot(outward, areaVector(points[a], points[b], points[c])));
+        score = Math.min(score, dot(outward, areaVector(points, a, b, c)));
       }
       if (score > bestScore) { bestScore = score; best = start; }
     }
     if (best < 0) {
-      const center = addPoint(meanOf(polygon.map((id) => points[id])));
+      const center = addPoint(meanOf(polygon.map((id) => pointAt(points, id))));
       for (let i = 0; i < sides; i++) emit(center, polygon[i], polygon[(i + 1) % sides]);
       return;
     }
     for (let i = 1; i + 1 < sides; i++) emit(polygon[best], polygon[(best + i) % sides], polygon[(best + i + 1) % sides]);
   };
 
-  patches.forEach((patch, owner) => {
+  for (const patch of patches) {
     const { outline, runs } = patch;
+    if (patch.detail === ORIGINAL) {
+      for (const triangle of patch.original) {
+        triangles.push(ids[triangle * 3], ids[triangle * 3 + 1], ids[triangle * 3 + 2]);
+        triangleFaces.push(labels[ids[triangle * 3]]);
+        owners.push(patch);
+        outwards.push(null);
+      }
+      continue;
+    }
     if (runs.length === 0) {
-      fill(outline, labels[outline[0]], owner);
-      return;
+      fill(outline, labels[outline[0]], patch);
+      continue;
     }
     const pieces = runs.map((run, i) => distinct([at(run.from), ...run.ids, at(runs[(i + 1) % runs.length].from)]));
     const [a, b] = [at(runs[0].from), at(runs[1].from)];
     if (runs.length === 2 && (pieces.some((piece) => piece.length < 3) || wallBetween(a, b) < 0)) {
-      pieces.forEach((piece, i) => fill(piece, runs[i].face, owner));
-      return;
+      pieces.forEach((piece, i) => fill(piece, runs[i].face, patch));
+      continue;
     }
     const rim = distinct(pieces.flat());
-    let corner = plainPatches.has(patch) ? null : patch.corner;
+    let corner = patch.detail === SHARP ? patch.corner : null;
     if (corner) {
-      const beside = rim.findIndex((id) => distance(points[id], corner!) <= voxel * SNAP);
+      const beside = rim.findIndex((id) => distance(pointAt(points, id), corner!) <= voxel * SNAP);
       if (beside >= 0) {
         const apart = rim.filter((_, i) => Math.min((i - beside + rim.length) % rim.length, (beside - i + rim.length) % rim.length) > 1);
         if (apart.every((id) => wallBetween(rim[beside], id) < 0)) {
-          pieces.forEach((piece, i) => fill(distinct([rim[beside], ...piece]), runs[i].face, owner));
-          return;
+          pieces.forEach((piece, i) => fill(distinct([rim[beside], ...piece]), runs[i].face, patch));
+          continue;
         }
         corner = null;
       }
     }
-    const center = addPoint(corner ?? meanOf(runs.map((run) => points[at(run.from)])));
-    pieces.forEach((piece, i) => { if (piece.length > 1) fill([center, ...piece], runs[i].face, owner); });
-  });
-  return { points, triangles, faces: triangleFaces, owners, outward: outwards };
-}
-
-/**
- * Straighten out triangles that fold back on their neighbours, which points
- * just outside their own cell leave behind. Two triangles on one face swap
- * their common edge for the other diagonal where that makes the worse of them
- * better. Where the edge of the part itself doubles back, the point that does
- * so is merged into the next one along it, unless that takes the mesh off the
- * surface. Neither changes the topology, and points where three faces meet stay
- * put.
- */
-function unfold({ points, triangles, faces, owners, outward }: Surface, band: BandFaces, voxel: number): void {
-  const cornersOf = (triangle: number) => triangles.slice(triangle * 3, triangle * 3 + 3);
-  const areaOf = ([a, b, c]: readonly number[]) => areaVector(points[a], points[b], points[c]);
-  /** How far the middle of a triangle is off the surface. */
-  const offSurface = (corners: readonly number[]) => Math.abs(band.at(meanOf(corners.map((id) => points[id]))).value);
-  const isFolded = (direction: Vec3, corners: readonly number[]) => {
-    const normal = areaOf(corners);
-    return dot(direction, normal) < FOLDED_COSINE * Math.hypot(...direction) * Math.hypot(...normal);
-  };
-
-  for (let pass = 0; pass < UNFOLDING_PASSES; pass++) {
-    const folded: number[] = [];
-    for (let triangle = 0; triangle < owners.length; triangle++) {
-      if (isFolded(outward[triangle], cornersOf(triangle))) folded.push(triangle);
-    }
-    if (folded.length === 0) return;
-
-    // Every triangle around the corners of the folded ones, and around their neighbours.
-    const around = new Map<number, number[]>();
-    const nearFold = new Set(folded.flatMap(cornersOf));
-    for (let o = 0; o < triangles.length; o += 3) {
-      const corners = [triangles[o], triangles[o + 1], triangles[o + 2]];
-      if (corners.some((id) => nearFold.has(id))) for (const id of corners) around.set(id, []);
-    }
-    for (let o = 0; o < triangles.length; o += 3) {
-      const a = triangles[o], b = triangles[o + 1], c = triangles[o + 2];
-      // Merging points leaves triangles without area, which are no longer part of the mesh.
-      if (a === b || b === c || a === c) continue;
-      for (const id of [a, b, c]) around.get(id)?.push(o / 3);
-    }
-
-    // `around` holds for this pass only where nothing has changed yet.
-    const changed = new Set<number>();
-    const untouched = (id: number) => around.get(id)!.every((triangle) => !changed.has(triangle));
-    const sharing = (u: number, v: number) => around.get(u)!.filter((triangle) => cornersOf(triangle).includes(v));
-    const facesAt = (id: number) => new Set(around.get(id)!.map((triangle) => faces[triangle]));
-    const neighboursOf = (id: number) => new Set(around.get(id)!.flatMap(cornersOf));
-    const set = (triangle: number, corners: readonly number[]) => {
-      corners.forEach((id, i) => { triangles[triangle * 3 + i] = id; });
-      changed.add(triangle);
-    };
-
-    const swapEdge = (triangle: number): boolean => {
-      const direction = outward[triangle];
-      const own = cornersOf(triangle);
-      const score = (...pair: number[][]) => Math.min(...pair.map((corners) => dot(direction, areaOf(corners))));
-      let best: { neighbour: number; first: number[]; second: number[] } | null = null;
-      let bestGain = 0;
-      for (let i = 0; i < 3; i++) {
-        const u = own[i], v = own[(i + 1) % 3], opposite = own[(i + 2) % 3];
-        const pair = sharing(u, v);
-        const neighbour = pair.find((other) => other !== triangle);
-        if (pair.length !== 2 || neighbour === undefined || faces[neighbour] !== faces[triangle]) continue;
-        const beyond = cornersOf(neighbour).find((id) => id !== u && id !== v)!;
-        if (beyond === opposite || sharing(opposite, beyond).length > 0) continue;
-        const first = [u, beyond, opposite], second = [beyond, v, opposite];
-        const gain = score(first, second) - score(own, [v, u, beyond]);
-        if (gain > bestGain) { bestGain = gain; best = { neighbour, first, second }; }
-      }
-      if (!best) return false;
-      set(triangle, best.first);
-      set(best.neighbour, best.second);
-      return true;
-    };
-
-    const mergePoint = (triangle: number): boolean => {
-      let best: { from: number; to: number } | null = null;
-      let bestGain = 0;
-      for (const from of cornersOf(triangle)) {
-        const own = facesAt(from);
-        if (own.size > 2) continue;
-        for (const to of cornersOf(triangle)) {
-          const pair = to === from ? [] : sharing(from, to);
-          if (pair.length !== 2 || !untouched(to)) continue;
-          // Points between two faces may only move along the edge they are on.
-          if (own.size === 2 && faces[pair[0]] === faces[pair[1]]) continue;
-          const beside = neighboursOf(to);
-          if ([...neighboursOf(from)].filter((id) => beside.has(id)).length !== 4) continue;
-          let gain = 0;
-          let allowed = voxel * ON_SURFACE;
-          const moved: number[][] = [];
-          for (const other of around.get(from)!) {
-            const before = cornersOf(other);
-            const direction = other < owners.length ? outward[other] : areaOf(before);
-            if (isFolded(direction, before)) gain++;
-            allowed = Math.max(allowed, offSurface(before));
-            if (pair.includes(other)) continue;
-            const after = before.map((id) => (id === from ? to : id));
-            if (isFolded(direction, after)) gain--;
-            moved.push(after);
-          }
-          if (gain <= bestGain || moved.some((corners) => offSurface(corners) > allowed)) continue;
-          bestGain = gain;
-          best = { from, to };
-        }
-      }
-      if (!best) return false;
-      const { from, to } = best;
-      for (const other of around.get(from)!) set(other, cornersOf(other).map((id) => (id === from ? to : id)));
-      return true;
-    };
-
-    for (const triangle of folded) {
-      if (cornersOf(triangle).every(untouched) && !swapEdge(triangle)) mergePoint(triangle);
-    }
-    if (changed.size === 0) return;
+    const center = addPoint(corner ?? meanOf(runs.map((run) => pointAt(points, at(run.from)))));
+    pieces.forEach((piece, i) => { if (piece.length > 1) fill([center, ...piece], runs[i].face, patch); });
   }
+  const surface: Surface = {
+    points,
+    triangles: triangles.concat(kept.triangles),
+    faces: triangleFaces.concat(kept.faces),
+    outward: outwards.concat(kept.outward),
+    rebuilt: owners.length,
+    isShared: (id) => id < labels.length && !patchesAt.has(id),
+  };
+  return { surface, owners };
 }
 
 function meanOf(points: readonly Vec3[]): Vec3 {
@@ -676,6 +725,19 @@ function meanOf(points: readonly Vec3[]): Vec3 {
 /** A closed sequence without immediate repeats. */
 function distinct(loop: readonly number[]): number[] {
   return loop.filter((id, i) => id !== loop[(i + loop.length - 1) % loop.length]);
+}
+
+/** Triangles grouped into pieces that hang together by their edges. */
+function connected(inside: readonly number[], ids: Int32Array): number[][] {
+  const groups: number[][] = [];
+  const cornersIn = (triangle: number) => [ids[triangle * 3], ids[triangle * 3 + 1], ids[triangle * 3 + 2]];
+  for (const triangle of inside) {
+    const own = cornersIn(triangle);
+    const joined = groups.filter((group) => group.some((other) => cornersIn(other).filter((id) => own.includes(id)).length > 1));
+    for (const group of joined) groups.splice(groups.indexOf(group), 1);
+    groups.push([...joined.flat(), triangle]);
+  }
+  return groups;
 }
 
 /** The closed outlines of a set of triangles, in their winding. */
@@ -751,67 +813,4 @@ function betweenFaces(faces: BandFaces, u: Vec3, v: Vec3, faceU: number, faceV: 
     else high = middle;
   }
   return at((low + high) / 2);
-}
-
-/**
- * The mesh of the kept and the rebuilt triangles, and which patches have an
- * edge that does not belong to exactly two triangles once equal points are one.
- */
-function toMesh({ points, triangles, owners }: Surface): { mesh: MarchingCubesResult; broken: Set<number> } {
-  const total = triangles.length / 3;
-  assertGenerationOutputBudget(total);
-  const positions = new Float32Array(total * 9);
-  const normals = new Float32Array(total * 3);
-  const ownerOf = new Int32Array(total);
-  const rounded = new Float32Array(points.length * 3);
-  points.forEach((point, id) => rounded.set(point, id * 3));
-  const same = (a: number, b: number) => rounded[a * 3] === rounded[b * 3]
-    && rounded[a * 3 + 1] === rounded[b * 3 + 1] && rounded[a * 3 + 2] === rounded[b * 3 + 2];
-  let triCount = 0;
-  const add = (a: number, b: number, c: number, owner: number) => {
-    // Vertices that round to one point close up; the triangle between them has no area.
-    if (same(a, b) || same(b, c) || same(a, c)) return;
-    const o = triCount * 9;
-    for (let axis = 0; axis < 3; axis++) {
-      positions[o + axis] = rounded[a * 3 + axis];
-      positions[o + 3 + axis] = rounded[b * 3 + axis];
-      positions[o + 6 + axis] = rounded[c * 3 + axis];
-    }
-    const normal = areaVector(
-      [positions[o], positions[o + 1], positions[o + 2]],
-      [positions[o + 3], positions[o + 4], positions[o + 5]],
-      [positions[o + 6], positions[o + 7], positions[o + 8]],
-    );
-    const length = Math.hypot(normal[0], normal[1], normal[2]);
-    if (length > 1e-12) for (let axis = 0; axis < 3; axis++) normals[triCount * 3 + axis] = normal[axis] / length;
-    ownerOf[triCount++] = owner;
-  };
-  let rebuiltCount = 0;
-  for (let triangle = 0; triangle < total; triangle++) {
-    const o = triangle * 3;
-    add(triangles[o], triangles[o + 1], triangles[o + 2], owners[triangle] ?? -1);
-    if (triangle < owners.length) rebuiltCount = triCount;
-  }
-
-  // Only edges of rebuilt triangles can have come apart, or together.
-  const { ids, vertexCount } = weldVertices(positions, triCount);
-  const uses = new Map<number, number>();
-  const edgeKey = (corner: number) => {
-    const u = ids[corner], v = ids[corner % 3 === 2 ? corner - 2 : corner + 1];
-    return Math.min(u, v) * vertexCount + Math.max(u, v);
-  };
-  for (let corner = 0; corner < triCount * 3; corner++) {
-    const key = edgeKey(corner);
-    const count = uses.get(key);
-    if (count !== undefined) uses.set(key, count + 1);
-    else if (corner < rebuiltCount * 3) uses.set(key, 1);
-  }
-  const broken = new Set<number>();
-  for (let corner = 0; corner < rebuiltCount * 3; corner++) {
-    if (uses.get(edgeKey(corner)) !== 2) broken.add(ownerOf[Math.floor(corner / 3)]);
-  }
-  return {
-    mesh: { positions: positions.slice(0, triCount * 9), normals: normals.slice(0, triCount * 3), triCount },
-    broken,
-  };
 }

@@ -131,6 +131,36 @@ describe('generation worker with the kernel', () => {
     else expect(offGrid).toBe(0);
   });
 
+  it.each([[[24, 24, 24]], [[80, 75, 25]]])('sharpens an imported box of %j mm without turning a triangle over', async (size) => {
+    // Regression: some triangles on the flat outer faces pointed inward, and some had no area.
+    const part = generateCubeMesh(1);
+    const positions = part.positions.map((value, i) => value * size[i % 3]);
+    const settings = params({
+      latticeType: 'hexagon', variant: 'implicit_conformal', surfaceOnly: true, surfaceDepth: 4, cellSize: 10, strutDiameter: 4,
+    });
+    const { result, messages } = await (await startWorker(true)).generate({
+      params: settings, resolution: 48, generationSeed: 3,
+      meshPositions: positions, meshNormals: part.normals, meshTriCount: part.triCount, meshKey: 1,
+    });
+    expect(result?.triCount, messages.join('\n')).toBeGreaterThan(1000);
+    const mesh = { positions: result!.positions!, normals: result!.normals!, triCount: result!.triCount! };
+    expect(analyzeTopology(mesh)).toMatchObject({ boundaryEdges: 0, nonManifoldEdges: 0, degenerateTriangles: 0 });
+    let inward = 0, noArea = 0, outer = 0;
+    for (let triangle = 0; triangle < mesh.triCount; triangle++) {
+      const normal = mesh.normals.subarray(triangle * 3, triangle * 3 + 3);
+      if (normal.every((value) => value === 0)) noArea++;
+      for (let axis = 0; axis < 3; axis++) {
+        const at = [0, 3, 6].map((corner) => mesh.positions[triangle * 9 + corner + axis]);
+        const side = Math.sign(at[0]);
+        if (!at.every((value) => Math.abs(value - side * size[axis] / 2) < 1e-4)) continue;
+        outer++;
+        if (normal[axis] * side < 0) inward++;
+      }
+    }
+    expect(outer).toBeGreaterThan(500);
+    expect({ inward, noArea }).toEqual({ inward: 0, noArea: 0 });
+  });
+
   it('continues in TypeScript when a tile worker fails', async () => {
     class Trapped extends InlineKernelWorker {
       override postMessage(message: Parameters<InlineKernelWorker['postMessage']>[0]) {
