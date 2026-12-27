@@ -1,4 +1,4 @@
-import { countApi, handleGlimpseUsage, type GlimpseEnv } from './glimpse';
+import { countApi, handleGlimpseUsage, handleGlimpseWorkspaceSession, type GlimpseEnv } from './glimpse';
 
 export default {
   async fetch(request: Request, env: GlimpseEnv = {}, ctx?: Pick<ExecutionContext, 'waitUntil'>) {
@@ -32,8 +32,9 @@ export default {
     // Preview and version URLs run with production settings, but must not count as production.
     const collecting = url.hostname.endsWith('.workers.dev') ? {} : env;
     if (url.pathname === '/api/glimpse/usage') return handleGlimpseUsage(request, collecting);
+    if (url.pathname === '/api/glimpse/workspace-session') return handleGlimpseWorkspaceSession(request, collecting);
     const response = new Response('Not found', { status: 404 });
-    // No geometry API exists today. Health, assets and usage relay are excluded.
+    // No geometry API exists today. Health, assets and the analytics relays are excluded.
     if (url.pathname.startsWith('/api/') && ctx && collecting.GLIMPSE_BASIC_ENABLED === 'true') {
       ctx.waitUntil(countApi(collecting, response.status, performance.now() - started));
     }

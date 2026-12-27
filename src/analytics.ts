@@ -1,4 +1,5 @@
-// Glimpse optional analytics. An app-local consent preference, never an identifier.
+// Glimpse analytics: a basic count of app opens, and optional events under an app-local
+// consent preference. Never an identifier.
 // No queue, retries or replay: a send that cannot happen now is dropped.
 import {
   cellBucket,
@@ -95,6 +96,31 @@ export function setAnalyticsConsent(enabled: boolean): boolean {
 export function subscribeAnalyticsConsent(listener: () => void): () => void {
   window.addEventListener(CHANGED, listener);
   return () => window.removeEventListener(CHANGED, listener);
+}
+
+/** The public app. Previews, self-hosted copies and local development count no opens. */
+const COUNTED_HOSTS: readonly string[] = ['openlattice3d.com', 'lattice.esau.app'];
+let openCounted = false;
+/**
+ * Basic statistics, without a choice to make: this page load was opened and seen. An empty
+ * message to the app's own server, once per page load. It reads and stores nothing in the
+ * browser, so reloads count again and people are not told apart. Not sent with DNT or GPC.
+ */
+export function countWorkspaceSession(): void {
+  if (openCounted || typeof window === 'undefined' || !COUNTED_HOSTS.includes(window.location.hostname)) return;
+  openCounted = true;
+  const sendWhenVisible = () => {
+    if (document.visibilityState !== 'visible') return;
+    document.removeEventListener('visibilitychange', sendWhenVisible);
+    if (privacySignal()) return;
+    try {
+      void fetch('/api/glimpse/workspace-session', {
+        method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
+      }).catch(() => undefined);
+    } catch { /* Best effort. */ }
+  };
+  document.addEventListener('visibilitychange', sendWhenVisible);
+  sendWhenVisible();
 }
 
 function send(event: string, bucket: string, scope: Scope): void {

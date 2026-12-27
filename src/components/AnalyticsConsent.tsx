@@ -6,7 +6,7 @@ import {
   setAnalyticsConsent,
   subscribeAnalyticsConsent,
 } from '../analytics';
-import { ANALYTICS_NOTICE } from './analytics-notice';
+import { ANALYTICS_NOTICE, BASIC_NOTICE } from './analytics-notice';
 import { Fold, SwitchField } from './panel/controls';
 
 export function AnalyticsConsent() {
@@ -33,6 +33,7 @@ export function AnalyticsConsent() {
           immediately. Pending sends are cancelled; counts already received cannot be recalled.
         </p>
       </Fold>
+      <p className="hint">{BASIC_NOTICE}</p>
       {scope === 'v1' && (
         // Asked here only, where the choice lives: no pop-up, badge or reminder.
         <div className="analytics-extra">
