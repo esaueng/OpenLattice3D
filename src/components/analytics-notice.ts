@@ -8,3 +8,8 @@ export const ANALYTICS_NOTICE = 'Share daily counts through Glimpse: workspace o
   + 'fails, when the graphics context is lost, memory runs out or a background worker fails, when an error goes '
   + 'uncaught, or when the page stops responding for 5 s or more. Never model data, file names, error messages, '
   + 'stack traces, exact sizes or counts, graphics hardware names, URLs or visitor identifiers.';
+
+/** What is counted without the choice above. Shown beside it, so nobody has to look for it. */
+export const BASIC_NOTICE = 'Without this choice, only how often the app is opened is counted: one daily total for everyone, '
+  + 'through Glimpse, and how the app\'s server responds to requests. Nothing is stored in your browser for that and nobody is identified. '
+  + 'Do Not Track and Global Privacy Control turn off the count of opens.';

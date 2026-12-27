@@ -1,6 +1,6 @@
 # Glimpse analytics
 
-OpenLattice3D connects a consent-gated adapter to [Glimpse](https://github.com/esaueng/glimpse), matching the two-level design used by OpenZCAD and OpenFEA. Model processing, validation and generation remain browser-local. No model upload, third-party script, identifier, queue, retry or raw-event store is added.
+OpenLattice3D counts app opens and connects a consent-gated adapter to [Glimpse](https://github.com/esaueng/glimpse), matching the two-level design used by OpenZCAD and OpenFEA. Model processing, validation and generation remain browser-local. No model upload, third-party script, identifier, queue, retry or raw-event store is added.
 
 ## Optional browser analytics
 
@@ -55,7 +55,13 @@ The client posts exactly `{event,bucket}` to `/api/glimpse/usage`, omitting cred
 
 ## Basic server counters
 
-`GLIMPSE_BASIC_ENABLED` independently gates backend API request/error/coarse-duration counts. Health endpoints, static assets and the optional relay are excluded. There is no geometry API today, so Basic does not measure local work or workspace opens; only Worker-handled non-telemetry `/api/` traffic can count (currently 404 responses). Health contracts are unchanged. Neither deployment switch grants optional browser consent.
+`GLIMPSE_BASIC_ENABLED` independently gates backend API request/error/coarse-duration counts. Health endpoints, static assets and the optional relay are excluded. There is no geometry API today, so these counts do not measure local work; only Worker-handled non-telemetry `/api/` traffic can count (currently 404 responses). Health contracts are unchanged. Neither deployment switch grants optional browser consent.
+
+### App opens
+
+The same switch also gates a count of app opens (`workspace_session`), which needs no opt-in. Once per page load, when the page is first visible, the app sends an empty POST to its own `/api/glimpse/workspace-session`, without a body, credentials or referrer. It reads and stores nothing in the browser and is not sent with DNT/GPC. The client sends it only on `openlattice3d.com` and `lattice.esau.app`, so previews, self-hosted copies and local development count nothing. The Worker checks the hostname again, accepts only same-origin requests without a query or body, ignores a request with DNT/GPC, and hands Glimpse a fixed value. The count includes reloads, does not tell people apart, and is not a number of visitors. The start page says so and links here, and Privacy & data in the app menu repeats it next to the optional choice. A browser that reopens a sample skips the start page.
+
+Glimpse accepts this value from OpenLattice3D since December 2026. An older Glimpse rejects it, and the count is lost without an effect on the app.
 
 ## Rollout and rollback
 
@@ -65,7 +71,7 @@ Production enables both `GLIMPSE_BASIC_ENABLED` and `GLIMPSE_USAGE_ENABLED` and 
 1. Review Glimpse's [privacy limits](https://github.com/esaueng/glimpse/blob/main/docs/PRIVACY.md): intended audience, notices, lawful basis, infrastructure metadata/logging/backups and retention. Transport necessarily processes IP/headers at the edge; do not promise no IP processing anywhere. Existing infrastructure logging is separate from these aggregates.
 2. With separate production authorization, apply Glimpse's `0002_openlattice3d.sql` migration and deploy its `OpenLattice3DIngest` entrypoint. Glimpse stores only daily aggregates, expires reads after 90 UTC days and deletes expired rows via cron; Access protects the dashboard.
 3. Keep the fixed service binding below, regenerate types with `npx wrangler types --strict-vars false`, and deploy. Preview and self-hosted configurations remain disabled unless deliberately configured. The Worker also sends nothing for requests to a `workers.dev` address: branch builds and earlier versions run there with production settings. Versions uploaded before #137 lack this rule and could still count for a visitor who opens such an address and opts in there.
-4. Enable each switch only after review. Optional additionally requires each browser's explicit consent. Verify no sends without consent, saved grants, no subset sends under `granted-v1`, the in-menu re-ask, DNT/GPC, two-tab withdrawal, pending-send cancellation, generation/export outcomes and isolated third-app counts on the protected dashboard.
+4. Enable each switch only after review. Optional additionally requires each browser's explicit consent. Verify no optional sends without consent, saved grants, no subset sends under `granted-v1`, the in-menu re-ask, DNT/GPC, two-tab withdrawal, pending-send cancellation, generation/export outcomes and isolated third-app counts on the protected dashboard.
 
 ```json
 {"binding":"GLIMPSE","service":"glimpse","entrypoint":"OpenLattice3DIngest"}

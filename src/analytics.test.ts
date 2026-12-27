@@ -332,3 +332,42 @@ describe('main-thread watchdog', () => {
     stop();
   });
 });
+
+describe('app opens', () => {
+  let page: EventTarget & { visibilityState: string };
+  beforeEach(() => {
+    page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+    vi.stubGlobal('document', page);
+    Object.assign(window, { location: { hostname: 'openlattice3d.com' } });
+  });
+  const visibility = (state: string) => { page.visibilityState = state; page.dispatchEvent(new Event('visibilitychange')); };
+  it('sends one empty message per page load, without a choice and without storage', () => {
+    analytics.countWorkspaceSession(); analytics.countWorkspaceSession();
+    visibility('hidden'); visibility('visible');
+    expect(send).toHaveBeenCalledExactlyOnceWith('/api/glimpse/workspace-session', {
+      method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
+    });
+    expect([...values.keys()]).toEqual([]);
+  });
+  it('waits until the page is seen', () => {
+    page.visibilityState = 'hidden';
+    analytics.countWorkspaceSession();
+    expect(send).not.toHaveBeenCalled();
+    visibility('visible');
+    expect(send).toHaveBeenCalledOnce();
+  });
+  it.each([{ doNotTrack: '1' }, { globalPrivacyControl: true }])('sends nothing with a privacy signal: %j', (signal) => {
+    vi.stubGlobal('navigator', signal);
+    analytics.countWorkspaceSession(); visibility('visible');
+    expect(send).not.toHaveBeenCalled();
+  });
+  it.each(['localhost', '127.0.0.1', 'feature.esau.workers.dev', 'self-hosted.example', 'xopenlattice3d.com'])('sends nothing on %s', (hostname) => {
+    Object.assign(window, { location: { hostname } });
+    analytics.countWorkspaceSession();
+    expect(send).not.toHaveBeenCalled();
+  });
+  it('never throws when delivery fails', () => {
+    send.mockImplementation(() => { throw new Error('unavailable'); });
+    expect(() => analytics.countWorkspaceSession()).not.toThrow();
+  });
+});

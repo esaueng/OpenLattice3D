@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { trackUsage } from './analytics';
+import { countWorkspaceSession, trackUsage } from './analytics';
 import { ModelIntakeLayer } from './components/ModelIntakeLayer';
 import { Panel } from './components/panel/Panel';
 import { AppMenu } from './components/stage/AppMenu';
@@ -50,6 +50,7 @@ function Workspace() {
   useEffect(() => {
     if (counted.current) return;
     counted.current = true;
+    countWorkspaceSession();
     trackUsage('workspace_opened');
     void registerNotificationServiceWorker();
   }, []);

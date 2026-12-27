@@ -22,6 +22,10 @@ export function StartScreen() {
           <h2>Or try a sample</h2>
           <SampleParts />
         </div>
+        <p className="start-formats">
+          App opens are counted, not people.{' '}
+          <a href="https://github.com/esaueng/OpenLattice3D/blob/main/docs/glimpse.md#app-opens" target="_blank" rel="noreferrer">What is counted</a>
+        </p>
       </div>
       <img className="start-picture" src={startPart} width={1200} height={1107} alt="" />
     </div>

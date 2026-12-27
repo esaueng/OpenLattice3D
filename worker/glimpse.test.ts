@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from './index';
-import { countApi, handleGlimpseUsage, parseUsage, type GlimpseEnv } from './glimpse';
+import { countApi, handleGlimpseUsage, handleGlimpseWorkspaceSession, parseUsage, type GlimpseEnv } from './glimpse';
 const record = vi.fn().mockResolvedValue(undefined);
 const limit = vi.fn().mockResolvedValue({ success: true });
 const enabled: GlimpseEnv = { GLIMPSE: { record }, GLIMPSE_BASIC_ENABLED: 'true', GLIMPSE_USAGE_ENABLED: 'true', GLIMPSE_USAGE_LIMITER: { limit } };
@@ -107,5 +107,62 @@ describe('Glimpse relay', () => {
       { level: 'basic', event: 'api_latency', bucket: '1s_10s' },
       { level: 'basic', event: 'api_error', bucket: 'none' },
     ]);
+  });
+});
+
+describe('app opens', () => {
+  const origin = 'https://openlattice3d.com';
+  const open = (headers: Record<string, string> = {}, init: RequestInit = {}, query = '') =>
+    new Request(`${origin}/api/glimpse/workspace-session${query}`, {
+      method: 'POST', headers: { Origin: origin, 'Sec-Fetch-Site': 'same-origin', ...headers }, ...init,
+    });
+  it('hands Glimpse one fixed value and nothing from the request', async () => {
+    const env = enabled;
+    const response = await handleGlimpseWorkspaceSession(open({ Cookie: 'session=private', 'CF-Connecting-IP': '192.0.2.1', 'User-Agent': 'private' }), env);
+    expect(response.status).toBe(204);
+    expect(record).toHaveBeenCalledExactlyOnceWith({ level: 'basic', event: 'workspace_session', bucket: 'none' });
+    expect(response.headers.get('Set-Cookie')).toBeNull();
+    expect(env.GLIMPSE_USAGE_LIMITER!.limit).toHaveBeenCalledExactlyOnceWith({ key: 'workspace-session' });
+  });
+  it('counts an empty stream as no body, and refuses any content, query, method or other origin', async () => {
+    const env = enabled;
+    const stream = (chunks: string[]) => ({ duplex: 'half', body: new ReadableStream({ start(c) { for (const x of chunks) c.enqueue(new TextEncoder().encode(x)); c.close(); } }) }) as RequestInit;
+    expect((await handleGlimpseWorkspaceSession(open({}, stream([])), env)).status).toBe(204);
+    expect(record).toHaveBeenCalledOnce();
+    for (const [request, status] of [
+      [open({}, stream(['part.step'])), 400], [open({ 'Content-Length': '4' }), 400], [open({}, {}, '?name=private'), 400],
+      [open({ Origin: 'https://other.test' }), 403], [open({ 'Sec-Fetch-Site': 'same-site' }), 403],
+      [new Request(`${origin}/api/glimpse/workspace-session`), 405],
+    ] as const) expect((await handleGlimpseWorkspaceSession(request, env)).status).toBe(status);
+    expect(record).toHaveBeenCalledOnce();
+  });
+  it.each(['DNT', 'Sec-GPC'])('counts nothing with a privacy signal: %s', async (signal) => {
+    const env = enabled;
+    expect((await handleGlimpseWorkspaceSession(open({ [signal]: '1' }), env)).status).toBe(204);
+    expect(record).not.toHaveBeenCalled();
+  });
+  it('stops with the Basic switch, without a binding and at the limit, and never fails the app', async () => {
+    const env = enabled;
+    for (const off of [{}, { ...env, GLIMPSE_BASIC_ENABLED: 'false' }, { ...env, GLIMPSE: undefined }] as GlimpseEnv[])
+      expect((await handleGlimpseWorkspaceSession(open(), off)).status).toBe(204);
+    const full = { limit: vi.fn().mockResolvedValue({ success: false }) };
+    expect((await handleGlimpseWorkspaceSession(open(), { ...env, GLIMPSE_USAGE_LIMITER: full })).status).toBe(429);
+    expect(record).not.toHaveBeenCalled();
+    // An older Glimpse does not know the value.
+    record.mockRejectedValue(new Error('Invalid metric'));
+    expect((await handleGlimpseWorkspaceSession(open(), env)).status).toBe(204);
+  });
+  it.each(['https://preview.example', 'https://1a2b3c4d-app.esau.workers.dev', 'http://localhost:8787'])('counts nothing at %s with everything switched on', async (at) => {
+    const env = enabled;
+    const request = new Request(`${at}/api/glimpse/workspace-session`, { method: 'POST', headers: { Origin: at, 'Sec-Fetch-Site': 'same-origin' } });
+    expect((await handleGlimpseWorkspaceSession(request, env)).status).toBe(204);
+    expect(record).not.toHaveBeenCalled();
+  });
+  it.each([['https://lattice.esau.app', 1], ['https://1a2b3c4d-openlattice3d.esau.workers.dev', 0]])('through the Worker at %s, sends %i', async (at, sends) => {
+    const waitUntil = vi.fn();
+    const request = new Request(`${at}/api/glimpse/workspace-session`, { method: 'POST', headers: { Origin: at, 'Sec-Fetch-Site': 'same-origin' } });
+    expect((await worker.fetch(request, enabled, { waitUntil })).status).toBe(204);
+    expect(record).toHaveBeenCalledTimes(sends);
+    expect(waitUntil).not.toHaveBeenCalled();
   });
 });
