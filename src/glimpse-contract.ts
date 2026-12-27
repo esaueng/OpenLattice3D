@@ -69,3 +69,6 @@ export function cellBucket(cells: number): typeof CELLS[number] | null {
   if (!Number.isFinite(cells) || cells < 0) return null;
   return cells < 1_000 ? 'lt_1k' : cells < 10_000 ? '1k_10k' : cells < 100_000 ? '10k_100k' : 'gte_100k';
 }
+
+/** The public app. Previews, self-hosted copies and local development count no opens, in the page or the Worker. */
+export const COUNTED_HOSTS: readonly string[] = ['openlattice3d.com', 'lattice.esau.app'];

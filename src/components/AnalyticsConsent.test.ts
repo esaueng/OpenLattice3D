@@ -37,7 +37,7 @@ describe('analytics consent notice', () => {
   });
   it.each(['none', 'v1', 'v2'] as const)('says beside the choice what is counted without it (%s)', (scope) => {
     expect(render(scope)).toContain('Without this choice, only how often the app is opened is counted');
-    expect(render(scope)).toContain('Do Not Track and Global Privacy Control turn it off.');
+    expect(render(scope)).toContain('Do Not Track and Global Privacy Control turn off the count of opens.');
   });
   it('asks a person with an older grant again, in place, without changing it', () => {
     const html = render('v1');

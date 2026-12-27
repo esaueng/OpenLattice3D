@@ -1,5 +1,5 @@
 // Fixed wire contract over the app-specific RPC binding. No public collector URL.
-import { isExpandedMetric, isUsageMetric } from '../src/glimpse-contract';
+import { COUNTED_HOSTS, isExpandedMetric, isUsageMetric } from '../src/glimpse-contract';
 
 export type GlimpseEnv = Omit<Partial<Env>, 'GLIMPSE'> & { GLIMPSE?: unknown };
 interface Collector { record(value: { level: 'basic' | 'optional'; event: string; bucket: string }): Promise<void> }
@@ -63,7 +63,7 @@ export async function handleGlimpseUsage(request: Request, env: GlimpseEnv): Pro
     return reply(204);
   } catch { return reply(503); }
 }
-/** One app open: an empty same-origin POST. Nothing from the request is read into the count or forwarded. */
+/** One app open on a public hostname: an empty same-origin POST. Nothing from the request is read into the count or forwarded. */
 export async function handleGlimpseWorkspaceSession(request: Request, env: GlimpseEnv): Promise<Response> {
   const reply = (status: number) => new Response(null, { status, headers: {
     'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -74,7 +74,7 @@ export async function handleGlimpseWorkspaceSession(request: Request, env: Glimp
   if (request.headers.get('Origin') !== url.origin || request.headers.get('Sec-Fetch-Site') !== 'same-origin') return reply(403);
   if (url.search || Number(request.headers.get('Content-Length')) > 0) return reply(400);
   const binding = collector(env.GLIMPSE);
-  if (!binding || env.GLIMPSE_BASIC_ENABLED !== 'true'
+  if (!COUNTED_HOSTS.includes(url.hostname) || !binding || env.GLIMPSE_BASIC_ENABLED !== 'true'
     || request.headers.get('DNT') === '1' || request.headers.get('Sec-GPC') === '1') return reply(204);
   try {
     if (!env.GLIMPSE_USAGE_LIMITER || !(await env.GLIMPSE_USAGE_LIMITER.limit({ key: 'workspace-session' })).success) return reply(429);

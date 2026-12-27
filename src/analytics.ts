@@ -3,6 +3,7 @@
 // No queue, retries or replay: a send that cannot happen now is dropped.
 import {
   cellBucket,
+  COUNTED_HOSTS,
   durationBucket,
   isExpandedMetric,
   sizeBucket,
@@ -98,8 +99,6 @@ export function subscribeAnalyticsConsent(listener: () => void): () => void {
   return () => window.removeEventListener(CHANGED, listener);
 }
 
-/** The public app. Previews, self-hosted copies and local development count no opens. */
-const COUNTED_HOSTS: readonly string[] = ['openlattice3d.com', 'lattice.esau.app'];
 let openCounted = false;
 /**
  * Basic statistics, without a choice to make: this page load was opened and seen. An empty
