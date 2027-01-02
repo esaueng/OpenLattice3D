@@ -307,6 +307,8 @@ record](./docs/performance/wasm-kernel.md) and [the backend decision](./docs/per
 
 The hosted app counts how often it is opened, as one daily total for everyone; nothing is stored in the browser for it, and Do Not Track or Global Privacy Control turn it off. Optional usage analytics start off. Opt in or withdraw under **OpenLattice3D menu → Privacy & data**; browser privacy signals suppress sends. Only fixed values can be collected: operation counts, fixed failure codes, and coarse ranges for durations, saved project size and lattice cell count, with no model contents, filenames, error messages, exact sizes, URLs or visitor IDs. The current notice is consent version 2; an earlier (version 1) choice keeps covering only the original counts until you allow the updated analytics. You can download this page's diagnostic counts as a JSON report to inspect and share yourself. Collection also requires a deliberately configured and enabled backend. See [the data boundary and rollout](docs/glimpse.md).
 
+**Privacy & data → Count visits** is separate and off by default. With permission, the app sends a fixed `/` pageview without cookies, a project path or a referrer. Glimpse uses your IP address and browser information to make a temporary code for this site and UTC day. It deletes the code in the first hour of the next day and keeps visit totals for 25 months. Turn off Count visits to stop sending.
+
 ## Testing
 
 Unit tests cover STEP and STL parsing (including malformed and shipped-asset round trips), marching

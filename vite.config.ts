@@ -21,7 +21,7 @@ const contentSecurityPolicy = [
   "style-src 'self'",
   "img-src 'self' data:",
   "font-src 'self'",
-  "connect-src 'self'",
+  "connect-src 'self' https://glimpse.esau.app/t/event",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
