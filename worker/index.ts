@@ -1,8 +1,9 @@
-import { countApi, handleGlimpseUsage, handleGlimpseWorkspaceSession, type GlimpseEnv } from './glimpse';
+import { handleGlimpseUsage, handleGlimpseWorkspaceSession, type GlimpseEnv } from './glimpse';
 
 export default {
   async fetch(request: Request, env: GlimpseEnv = {}, ctx?: Pick<ExecutionContext, 'waitUntil'>) {
-    const started = performance.now();
+    // Keep the Worker signature. No routes need background API counters.
+    void ctx;
     const url = new URL(request.url);
 
     if (url.pathname === '/healthz') {
@@ -33,11 +34,7 @@ export default {
     const collecting = url.hostname.endsWith('.workers.dev') ? {} : env;
     if (url.pathname === '/api/glimpse/usage') return handleGlimpseUsage(request, collecting);
     if (url.pathname === '/api/glimpse/workspace-session') return handleGlimpseWorkspaceSession(request, collecting);
-    const response = new Response('Not found', { status: 404 });
-    // No geometry API exists today. Health, assets and the analytics relays are excluded.
-    if (url.pathname.startsWith('/api/') && ctx && collecting.GLIMPSE_BASIC_ENABLED === 'true') {
-      ctx.waitUntil(countApi(collecting, response.status, performance.now() - started));
-    }
-    return response;
+    // The app has no geometry API. Unknown paths are not API activity.
+    return new Response('Not found', { status: 404 });
   },
 };

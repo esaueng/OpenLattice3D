@@ -5,6 +5,7 @@ const config = JSON.parse(readFileSync(new URL('../wrangler.jsonc', import.meta.
 
 describe('production Glimpse connection', () => {
   it('connects enabled collection to the app-specific collector entrypoint', () => {
+    expect(config.observability.issues.enabled).toBe(true);
     expect(config.services).toContainEqual({
       binding: 'GLIMPSE', service: 'glimpse', entrypoint: 'OpenLattice3DIngest',
     });

@@ -111,6 +111,7 @@ export function countWorkspaceSession(): void {
   const sendWhenVisible = () => {
     if (document.visibilityState !== 'visible') return;
     document.removeEventListener('visibilitychange', sendWhenVisible);
+    void countVisit();
     if (privacySignal()) return;
     try {
       void fetch('/api/glimpse/workspace-session', {
@@ -295,5 +296,78 @@ if (typeof window !== 'undefined') {
     if (!isAnalyticsEnabled()) stopPending('all');
     else if (!isExpandedEnabled()) stopPending('v2');
     window.dispatchEvent(new Event(CHANGED));
+  });
+}
+
+// Visit counting is a separate, default-off choice. No existing usage grant
+// covers it. Public Glimpse keys are scoped to exact production origins.
+const VISIT_KEY = 'openlattice3d.glimpse.visits.v1';
+const VISIT_CHANGED = 'glimpse-visits-changed';
+const visitSites = new Map([
+  ['https://openlattice3d.com', 'gl_84eae2d420effc87'],
+  ['https://lattice.esau.app', 'gl_84eae2d420effc87']
+]);
+let visitAttempted = false;
+let visitBlocked = false;
+let visitRequest: AbortController | undefined;
+
+export function hasVisitConsent(): boolean {
+  try {
+    return !visitBlocked && window.localStorage.getItem(VISIT_KEY) === 'yes';
+  } catch {
+    return false;
+  }
+}
+
+export function subscribeVisitConsent(listener: () => void) {
+  window.addEventListener(VISIT_CHANGED, listener);
+  return () => window.removeEventListener(VISIT_CHANGED, listener);
+}
+
+export function setVisitConsent(enabled: boolean): boolean {
+  if (typeof window === 'undefined') return false;
+  if (!enabled) visitRequest?.abort();
+  try {
+    if (enabled) window.localStorage.setItem(VISIT_KEY, 'yes');
+    else window.localStorage.removeItem(VISIT_KEY);
+    visitBlocked = false;
+  } catch {
+    visitBlocked = true;
+    window.dispatchEvent(new Event(VISIT_CHANGED));
+    return false;
+  }
+  window.dispatchEvent(new Event(VISIT_CHANGED));
+  if (enabled) void countVisit();
+  return true;
+}
+
+async function countVisit() {
+  if (visitAttempted || typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+  const site = visitSites.get(window.location?.origin);
+  if (!site || !hasVisitConsent() || privacySignal()) return;
+  visitAttempted = true;
+  visitRequest = new AbortController();
+  try {
+    await fetch('https://glimpse.esau.app/t/event', {
+      method: 'POST',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      redirect: 'error',
+      cache: 'no-store',
+      signal: visitRequest.signal,
+      body: JSON.stringify({ v: 2, site, kind: 'view', page: '/' })
+    });
+  } catch {
+    // Best effort. Never retry or let a blocked request affect the app.
+  } finally {
+    visitRequest = undefined;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== VISIT_KEY && event.key !== null) return;
+    if (!hasVisitConsent()) visitRequest?.abort();
+    window.dispatchEvent(new Event(VISIT_CHANGED));
   });
 }

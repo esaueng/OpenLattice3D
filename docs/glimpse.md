@@ -55,7 +55,7 @@ The client posts exactly `{event,bucket}` to `/api/glimpse/usage`, omitting cred
 
 ## Basic server counters
 
-`GLIMPSE_BASIC_ENABLED` independently gates backend API request/error/coarse-duration counts. Health endpoints, static assets and the optional relay are excluded. There is no geometry API today, so these counts do not measure local work; only Worker-handled non-telemetry `/api/` traffic can count (currently 404 responses). Health contracts are unchanged. Neither deployment switch grants optional browser consent.
+The app has no geometry API. Unknown paths return 404 without reporting API activity. Health probes, static assets and the analytics relays do not count as API requests.
 
 ### App opens
 
@@ -84,3 +84,17 @@ Production activation is authorized; the existing collector and migrations must 
 Typecheck, ESLint, full Vitest suite and production build run locally. Focused regressions cover default-off, both consent versions (a `granted-v1` choice never sends or reports the subset and is not upgraded), grants, DNT/GPC, withdrawal and failed persistence, cross-tab changes, synchronous/asynchronous transport failure, bounded pending sends, fixed event payloads, range edges, each subset trigger with fakes (failure sites, worker and allocation causes, context loss and unmount, watchdog and hidden tabs, diagnostic cooldown, local report), same-origin relay validation, subset allowlist and older-Glimpse rejection, streamed limits, rate limiting, flags and failure containment. Generation/export lifecycle tests verify success/failure/cancellation semantics without forwarding private inputs. `wrangler deploy --dry-run` checks Worker configuration and assets without publishing. Hosted CI and real production delivery remain separate verification steps.
 
 Chrome QA passed against the local Worker: unchecked default, opt-in persistence after reload, two-tab withdrawal and the 390×844 Inspect-tab consent control. The final Worker page showed no console errors/warnings. Deployment switches were false and no collector was bound; real production delivery remains unverified. Vite-only testing was used first, then the Worker server verified the actual disabled relay. The dashboard's third-app labels and filter were separately checked using synthetic local fixtures. That QA predates consent version 2: the re-ask for `granted-v1` choices, the report download, the viewport fallback and the subset triggers are covered by unit tests only and still need browser QA.
+
+## Optional web visits
+
+**Count visits** is a separate, default-off choice on each hosted origin. A prior usage grant never enables it.
+With permission, the visible app sends one fixed pageview (`/`) per page load to
+`https://glimpse.esau.app/t/event`. The public site key selects the site. The request omits
+cookies, credentials and referrer. The real path, query, fragment and project data stay local.
+Glimpse uses a daily per-site hash of the network address and user agent to count visitors
+and visits, and aggregates country and browser/device totals. No visitor identifier is stored
+on the device. The server deletes the code in the first hour of the next UTC day and keeps
+aggregate web totals for 25 months. Do Not Track and Global Privacy Control suppress sends. Revoking the choice
+cancels pending requests, including from other tabs. Existing totals cannot be withdrawn.
+Previews and self-hosted copies send nothing. The Visits policy and pause switch in Glimpse
+control acceptance separately from the app's service binding.

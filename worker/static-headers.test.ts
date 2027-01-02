@@ -32,7 +32,7 @@ describe('static asset security headers', () => {
     expect(production['permissions-policy']).toContain('camera=()');
   });
 
-  it('allows only same-origin code, workers and connections', () => {
+  it('allows same-origin code and workers and only the Glimpse visit endpoint off origin', () => {
     const directives = Object.fromEntries(
       production['content-security-policy'].split(';').map((part) => {
         const [name, ...values] = part.trim().split(/\s+/);
@@ -41,9 +41,9 @@ describe('static asset security headers', () => {
     );
     expect(directives['script-src']).toEqual(["'self'", "'wasm-unsafe-eval'"]);
     expect(directives['worker-src']).toEqual(["'self'"]);
-    expect(directives['connect-src']).toEqual(["'self'"]);
+    expect(directives['connect-src']).toEqual(["'self'", 'https://glimpse.esau.app/t/event']);
     expect(directives['object-src']).toEqual(["'none'"]);
-    expect(production['content-security-policy']).not.toMatch(/'unsafe-eval'|unsafe-inline|https?:/);
+    expect(production['content-security-policy'].replace('https://glimpse.esau.app/t/event', '')).not.toMatch(/'unsafe-eval'|unsafe-inline|https?:/);
   });
 
   it('previews with exactly the production headers', () => {

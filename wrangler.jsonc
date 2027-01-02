@@ -23,6 +23,7 @@
     ]
   },
   "observability": {
+    "issues": { "enabled": true },
     "enabled": false,
     "head_sampling_rate": 1,
     "logs": {

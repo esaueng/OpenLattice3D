@@ -371,3 +371,59 @@ describe('app opens', () => {
     expect(() => analytics.countWorkspaceSession()).not.toThrow();
   });
 });
+
+describe('optional web visits', () => {
+  const endpoint = 'https://glimpse.esau.app/t/event';
+  const page = (hostname = 'openlattice3d.com') => {
+    Object.assign(window, { location: { hostname, origin: 'https://' + hostname, pathname: '/private', search: '?name=secret' } });
+    vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
+  };
+  it.each([
+    ['openlattice3d.com', 'gl_84eae2d420effc87'],
+    ['lattice.esau.app', 'gl_84eae2d420effc87']
+  ])('sends one fixed root view on %s only after separate permission', (hostname, site) => {
+    page(hostname);
+    analytics.setAnalyticsConsent(true);
+    expect(analytics.hasVisitConsent()).toBe(false);
+    analytics.countWorkspaceSession();
+    expect(send).not.toHaveBeenCalledWith(endpoint, expect.anything());
+    send.mockClear();
+    expect(analytics.setVisitConsent(true)).toBe(true);
+    analytics.setVisitConsent(true);
+    expect(send).toHaveBeenCalledExactlyOnceWith(endpoint, expect.objectContaining({
+      method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
+      body: JSON.stringify({ v: 2, site, kind: 'view', page: '/' })
+    }));
+    analytics.setVisitConsent(false);
+    expect(send.mock.calls[0]![1]!.signal!.aborted).toBe(true);
+    expect(analytics.hasAnalyticsConsent()).toBe(true);
+  });
+  it('honors a saved grant only after visibility and follows cross-tab withdrawal', () => {
+    page();
+    Object.assign(document, { visibilityState: 'hidden' });
+    values.set('openlattice3d.glimpse.visits.v1', 'yes');
+    analytics.countWorkspaceSession();
+    expect(send).not.toHaveBeenCalled();
+    Object.assign(document, { visibilityState: 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    const visit = send.mock.calls.find(([url]) => url === endpoint);
+    expect(visit).toBeDefined();
+    values.clear();
+    window.dispatchEvent(Object.assign(new Event('storage'), { key: null }));
+    expect(visit![1]!.signal!.aborted).toBe(true);
+  });
+  it.each([{ doNotTrack: '1' }, { globalPrivacyControl: true }])('respects %j', (signal) => {
+    page();
+    vi.stubGlobal('navigator', signal);
+    analytics.setVisitConsent(true);
+    expect(send).not.toHaveBeenCalled();
+  });
+  it('does not count preview origins or trust blocked storage', () => {
+    page('preview.workers.dev');
+    analytics.setVisitConsent(true);
+    page();
+    vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+    expect(analytics.setVisitConsent(true)).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+});

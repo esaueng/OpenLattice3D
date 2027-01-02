@@ -7,6 +7,9 @@ import { ANALYTICS_NOTICE } from './analytics-notice';
 import { ViewportErrorBoundary } from './ViewportErrorBoundary';
 
 vi.mock('../analytics', () => ({
+  hasVisitConsent: vi.fn(() => false),
+  subscribeVisitConsent: vi.fn(() => () => undefined),
+  setVisitConsent: vi.fn(() => true),
   analyticsConsentScope: vi.fn(() => 'none'),
   privacySignal: vi.fn(() => false),
   setAnalyticsConsent: vi.fn(() => true),
@@ -36,7 +39,8 @@ describe('analytics consent notice', () => {
     expect(render('none')).toContain('Optional analytics are off.');
   });
   it.each(['none', 'v1', 'v2'] as const)('says beside the choice what is counted without it (%s)', (scope) => {
-    expect(render(scope)).toContain('Without this choice, only how often the app is opened is counted');
+    expect(render(scope)).toContain('Count visits');
+    expect(render(scope)).toContain('Without either analytics choice, only how often the app is opened is counted');
     expect(render(scope)).toContain('Do Not Track and Global Privacy Control turn off the count of opens.');
   });
   it('asks a person with an older grant again, in place, without changing it', () => {
