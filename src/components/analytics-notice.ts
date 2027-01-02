@@ -11,5 +11,5 @@ export const ANALYTICS_NOTICE = 'Share daily counts through Glimpse: workspace o
 
 /** What is counted without the choice above. Shown beside it, so nobody has to look for it. */
 export const BASIC_NOTICE = 'Without either analytics choice, only how often the app is opened is counted: one daily total for everyone, '
-  + 'through Glimpse, and how the app\'s server responds to requests. Nothing is stored in your browser for that and nobody is identified. '
+  + 'through Glimpse. Nothing is stored in your browser for that and nobody is identified. '
   + 'Do Not Track and Global Privacy Control turn off the count of opens.';

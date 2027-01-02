@@ -36,10 +36,11 @@ describe('analytics consent notice', () => {
     for (const phrase of ['workspace opens', 'five ranges', 'four ranges', 'unit cells', 'create, import, export or measure',
       'graphics context', 'background worker', '5 s', 'file names', 'error messages', 'stack traces', 'exact sizes or counts',
       'graphics hardware names']) expect(ANALYTICS_NOTICE).toContain(phrase);
-    expect(render('none')).toContain('Optional analytics are off.');
+    expect(render('none')).toContain('Optional usage analytics are off.');
   });
   it.each(['none', 'v1', 'v2'] as const)('says beside the choice what is counted without it (%s)', (scope) => {
     expect(render(scope)).toContain('Count visits');
+    expect(render(scope)).not.toContain('server responds to requests');
     expect(render(scope)).toContain('Without either analytics choice, only how often the app is opened is counted');
     expect(render(scope)).toContain('Do Not Track and Global Privacy Control turn off the count of opens.');
   });

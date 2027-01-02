@@ -68,7 +68,7 @@ export function AnalyticsConsent() {
         {error || (signal ? 'Your browser privacy signal suppresses optional sends, including when this choice is saved.'
           : scope === 'v2' ? 'Consent saved for this browser. Collection also requires the service to be enabled.'
             : scope === 'v1' ? 'Your earlier choice is saved for this browser and covers only the original counts.'
-              : 'Optional analytics are off.')}
+              : 'Optional usage analytics are off.')}
       </p>
     </section>
   );
